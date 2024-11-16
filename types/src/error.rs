@@ -1,0 +1,97 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use core::num::NonZero;
+
+use ufmt::uDisplay;
+use ufmt::uwrite;
+
+#[derive(Eq, PartialEq, Clone, Copy)]
+#[repr(transparent)]
+pub struct ErrorPrefix(pub NonZero<u16>);
+impl ErrorPrefix {
+    pub const fn new_const(val: u16) -> Self {
+        match NonZero::new(val) {
+            Some(val) => Self(val),
+            None => panic!("ErrorPrefixes must be non-zero"),
+        }
+    }
+
+    pub const fn sub_error(self, sub_error_code: u16) -> ErrorCode {
+        // Cannot panic because the higher 16 bits are guaranteed to be
+        // non-zero by the type-system.
+        ErrorCode::new_const(((self.0.get() as u32) << 16) | (sub_error_code as u32))
+    }
+}
+
+#[derive(Eq, PartialEq, Clone, Copy)]
+#[repr(transparent)]
+pub struct ErrorCode(pub NonZero<u32>);
+impl ErrorCode {
+    pub const fn new_const(val: u32) -> Self {
+        match NonZero::new(val) {
+            Some(val) => Self(val),
+            None => panic!("ErrorCodes must be non-zero"),
+        }
+    }
+    pub const fn result_as_u32(value: Result<(), ErrorCode>) -> u32 {
+        match value {
+            Ok(()) => 0,
+            Err(e) => e.0.get(),
+        }
+    }
+}
+impl TryFrom<u32> for ErrorCode {
+    type Error = ();
+
+    fn try_from(value: u32) -> Result<Self, ()> {
+        Ok(Self(NonZero::new(value).ok_or(())?))
+    }
+}
+impl uDisplay for ErrorCode {
+    fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
+    where
+        W: ufmt::uWrite + ?Sized,
+    {
+        uwrite!(f, "0x{:x}", self.0.get())
+    }
+}
+
+pub const KERN_UNKNOWN: ErrorCode = ErrorCode::new_const(0xb6e8_0000);
+
+pub const USER_FAULT_EXCEPTION: ErrorPrefix = ErrorPrefix::new_const(0x78b4);
+
+pub const USER_FAULT_UNKNOWN_OPCODE_PREFIX: ErrorPrefix = ErrorPrefix::new_const(0x78b5);
+
+pub const USER_FAULT_SEND_TARGET_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0001);
+
+pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
+pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
+
+pub const KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_0000);
+pub const KERN_FAULT_RECV_VM_INDEX_OUT_OF_BOUND: ErrorCode = ErrorCode::new_const(0x78b8_0001);
+pub const KERN_FAULT_UNEXPECTED_INTERRUPT: ErrorCode = ErrorCode::new_const(0x78b8_0002);
+pub const KERN_FAULT_UNEXPECTED_SYNC_EXCEPTION: ErrorCode = ErrorCode::new_const(0x78b8_0003);
+pub const KERN_FAULT_ECALL_RECV_SENDER_WRONG_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0004);
+pub const KERN_FAULT_ECALL_RECV_RECEIVER_WRONG_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0005);
+pub const KERN_FAULT_ECALL_SEND_SENDER_WRONG_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0006);
+pub const KERN_FAULT_ECALL_SEND_RECEIVER_NOT_SCHEDULED: ErrorCode =
+    ErrorCode::new_const(0x78b8_0007);
+pub const KERN_FAULT_LAUNCH_VM_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_0008);
+pub const KERN_FAULT_LAUNCH_VM_TASK_NO_VM: ErrorCode = ErrorCode::new_const(0x78b8_0009);
+pub const KERN_FAULT_LAUNCH_VM_TASK_INVALID_VM: ErrorCode = ErrorCode::new_const(0x78b8_000a);
+pub const KERN_FAULT_LAUNCH_VM_VM_BUSY: ErrorCode = ErrorCode::new_const(0x78b8_000b);
+pub const KERN_FAULT_UNEXPECTED_TRAP: ErrorCode = ErrorCode::new_const(0x78b8_000c);
+pub const KERN_FAULT_ENABLED_TIMER_INDEX_OUT_OF_BOUNDS: ErrorCode =
+    ErrorCode::new_const(0x78b8_000d);
