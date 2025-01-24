@@ -97,3 +97,4 @@ pub const KERN_FAULT_LAUNCH_VM_VM_BUSY: ErrorCode = ErrorCode::new_const(0x78b8_
 pub const KERN_FAULT_UNEXPECTED_TRAP: ErrorCode = ErrorCode::new_const(0x78b8_000c);
 pub const KERN_FAULT_ENABLED_TIMER_INDEX_OUT_OF_BOUNDS: ErrorCode =
     ErrorCode::new_const(0x78b8_000d);
+pub const KERN_FAULT_TRAP_WITH_CORRUPT_MSCRATCH: ErrorCode = ErrorCode::new_const(0x78b8_000e);
