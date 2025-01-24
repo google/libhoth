@@ -70,6 +70,8 @@ impl uDisplay for ErrorCode {
 
 pub const KERN_UNKNOWN: ErrorCode = ErrorCode::new_const(0xb6e8_0000);
 
+pub const KERNEL_FAULT_EXCEPTION: ErrorPrefix = ErrorPrefix::new_const(0x78b3);
+
 pub const USER_FAULT_EXCEPTION: ErrorPrefix = ErrorPrefix::new_const(0x78b4);
 
 pub const USER_FAULT_UNKNOWN_OPCODE_PREFIX: ErrorPrefix = ErrorPrefix::new_const(0x78b5);
