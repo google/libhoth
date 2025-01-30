@@ -98,3 +98,4 @@ pub const KERN_FAULT_UNEXPECTED_TRAP: ErrorCode = ErrorCode::new_const(0x78b8_00
 pub const KERN_FAULT_ENABLED_TIMER_INDEX_OUT_OF_BOUNDS: ErrorCode =
     ErrorCode::new_const(0x78b8_000d);
 pub const KERN_FAULT_TRAP_WITH_CORRUPT_MSCRATCH: ErrorCode = ErrorCode::new_const(0x78b8_000e);
+pub const KERN_FAULT_PLIC_CLAIM_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_000f);
