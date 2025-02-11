@@ -1,0 +1,507 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use core::mem::size_of;
+
+use aligned::{Aligned, A4};
+
+use crate::{DescriptorType, Direction};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct StringHandle(pub u8);
+
+pub struct DeviceDescriptor {
+    pub device_class: DeviceClass,
+    pub device_sub_class: u8,
+    pub device_protocol: u8,
+    pub max_packet_size: u8,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub device_release_num: u16,
+    pub manufacturer: StringHandle,
+    pub product: StringHandle,
+    pub serial_num: StringHandle,
+}
+impl DeviceDescriptor {
+    const SIZE: usize = 18;
+
+    #[allow(dead_code)]
+    pub(crate) const fn total_size(&self) -> usize {
+        Self::SIZE
+    }
+
+    #[allow(clippy::identity_op)]
+    pub const fn serialize(&self) -> [u8; Self::SIZE] {
+        let mut buf = [0u8; Self::SIZE];
+
+        // sizeof descriptor
+        buf[0] = 18;
+        // bDescriptorType = Device
+        buf[1] = 1;
+        // USB version 2.0
+        buf[2] = 0x00;
+        buf[3] = 0x02;
+
+        buf[4] = self.device_class.0;
+        buf[5] = self.device_sub_class;
+        buf[6] = self.device_protocol;
+        buf[7] = self.max_packet_size;
+
+        buf[8] = ((self.vendor_id & 0x00ff) >> 0) as u8;
+        buf[9] = ((self.vendor_id & 0xff00) >> 8) as u8;
+
+        buf[10] = ((self.product_id & 0x00ff) >> 0) as u8;
+        buf[11] = ((self.product_id & 0xff00) >> 8) as u8;
+
+        buf[12] = ((self.device_release_num & 0x00ff) >> 0) as u8;
+        buf[13] = ((self.device_release_num & 0xff00) >> 8) as u8;
+
+        buf[14] = self.manufacturer.0;
+        buf[15] = self.product.0;
+        buf[16] = self.serial_num.0;
+
+        // num configurations
+        buf[17] = 1;
+        buf
+    }
+}
+
+pub struct ConfigDescriptor {
+    pub configuration_value: u8,
+    // in 2 mA units
+    pub max_power: u8,
+    pub self_powered: bool,
+    pub remote_wakeup: bool,
+    pub interfaces: &'static [InterfaceDescriptor],
+}
+
+impl ConfigDescriptor {
+    const SIZE: usize = 9;
+
+    pub const fn total_size(&self) -> usize {
+        let mut result = Self::SIZE;
+        let mut i = 0;
+        while i < self.interfaces.len() {
+            result += self.interfaces[i].total_size();
+            i += 1;
+        }
+        result
+    }
+
+    #[allow(clippy::identity_op)]
+    pub const fn serialize<const RESULT_SIZE: usize>(&self) -> [u8; RESULT_SIZE] {
+        assert!(self.total_size() == RESULT_SIZE);
+        let mut buf = [0u8; RESULT_SIZE];
+
+        // sizeof descriptor
+        buf[0] = 9;
+        // bDescriptorType = Configuration
+        buf[1] = 2;
+        buf[2] = ((RESULT_SIZE & 0x00ff) >> 0) as u8;
+        buf[3] = ((RESULT_SIZE & 0xff00) >> 8) as u8;
+        buf[4] = self.interfaces.len() as u8;
+        buf[5] = self.configuration_value;
+        // iConfiguration
+        buf[6] = 0;
+        buf[7] = (1 << 7) | // must be 1 (USB 1.0 bus powered)
+                 if self.self_powered { 1 << 6 } else { 0 } |
+                 if self.remote_wakeup { 1 << 5 } else { 0 };
+        buf[8] = self.max_power;
+
+        let mut offset = 9;
+
+        let mut i = 0;
+        while i < self.interfaces.len() {
+            let (iface_buf, iface_buf_len) = self.interfaces[i].serialize::<RESULT_SIZE>(i as u8);
+            let mut iface_offset = 0;
+            while iface_offset < iface_buf_len {
+                buf[offset] = iface_buf[iface_offset];
+                iface_offset += 1;
+                offset += 1;
+            }
+            i += 1;
+        }
+        buf
+    }
+}
+
+pub struct InterfaceDescriptor {
+    pub alternate_setting: u8,
+    pub interface_class: u8,
+    pub interface_sub_class: u8,
+    pub interface_protocol: u8,
+    pub endpoints: &'static [EndpointDescriptor],
+}
+impl InterfaceDescriptor {
+    const SIZE: usize = 9;
+
+    const fn total_size(&self) -> usize {
+        let mut result = Self::SIZE;
+        let mut i = 0;
+        while i < self.endpoints.len() {
+            result += self.endpoints[i].total_size();
+            i += 1;
+        }
+        result
+    }
+    pub const fn serialize<const RESULT_SIZE: usize>(
+        &self,
+        index: u8,
+    ) -> ([u8; RESULT_SIZE], usize) {
+        assert!(RESULT_SIZE >= self.total_size());
+
+        let mut buf = [0u8; RESULT_SIZE];
+
+        // sizeof descriptor
+        buf[0] = 9;
+        // bDescriptorType = Interface
+        buf[1] = 4;
+        buf[2] = index;
+        buf[3] = self.alternate_setting;
+        buf[4] = self.endpoints.len() as u8;
+        buf[5] = self.interface_class;
+        buf[6] = self.interface_sub_class;
+        buf[7] = self.interface_protocol;
+        // iInterface
+        buf[8] = 0;
+        let mut offset = 9;
+
+        let mut i = 0;
+        while i < self.endpoints.len() {
+            let ep_buf = self.endpoints[i].serialize(i as u8);
+            let mut ep_offset = 0;
+            while ep_offset < ep_buf.len() {
+                buf[offset] = ep_buf[ep_offset];
+                offset += 1;
+                ep_offset += 1;
+            }
+            i += 1;
+        }
+        (buf, offset)
+    }
+}
+
+pub struct EndpointDescriptor {
+    pub direction: Direction,
+    pub endpoint_num: u8,
+    pub transfer_type: TransferType,
+    pub max_packet_size: u16,
+    pub interval: u8,
+}
+impl EndpointDescriptor {
+    const SIZE: usize = 7;
+
+    const fn total_size(&self) -> usize {
+        Self::SIZE
+    }
+
+    #[allow(clippy::identity_op)]
+    const fn serialize(&self, _index: u8) -> [u8; Self::SIZE] {
+        let mut buf = [0u8; Self::SIZE];
+
+        // sizeof descriptor
+        buf[0] = Self::SIZE as u8;
+        // bDescriptorType = endpoint
+        buf[1] = 5;
+        buf[2] = self.endpoint_num & 0x7
+            | match self.direction {
+                Direction::HostToDevice => 0,
+                Direction::DeviceToHost => 1 << 7,
+            };
+        buf[3] = match self.transfer_type {
+            TransferType::Control => 0,
+            TransferType::Isochronous(sync_type, usage_type) => {
+                1 | match sync_type {
+                    SynchronizationType::None => 0 << 2,
+                    SynchronizationType::Asynchronous => 1 << 2,
+                    SynchronizationType::Adaptive => 2 << 2,
+                    SynchronizationType::Synchronous => 3 << 3,
+                } | match usage_type {
+                    UsageType::DataEndpoint => 0 << 4,
+                    UsageType::FeedbackEndpoint => 1 << 4,
+                    UsageType::ExplicitFeedbackDataEndpoint => 2 << 4,
+                }
+            }
+            TransferType::Bulk => 2,
+            TransferType::Interrupt => 3,
+        };
+
+        buf[4] = ((self.max_packet_size & 0x00ff) >> 0) as u8;
+        buf[5] = ((self.max_packet_size & 0xff00) >> 8) as u8;
+        buf[6] = self.interval;
+        buf
+    }
+}
+
+pub struct StringDescriptor0 {
+    pub langs: &'static [u16],
+}
+impl StringDescriptor0 {
+    pub const fn total_size(&self) -> usize {
+        2 + self.langs.len() * size_of::<u16>()
+    }
+
+    #[allow(clippy::identity_op)]
+    pub const fn serialize<const RESULT_SIZE: usize>(&self) -> [u8; RESULT_SIZE] {
+        assert!(RESULT_SIZE == self.total_size());
+        assert!(self.total_size() <= (u8::MAX as usize));
+
+        let mut buf = [0u8; RESULT_SIZE];
+        // sizeof descriptor
+        buf[0] = self.total_size() as u8;
+        // bDescriptorType = String
+        buf[1] = 3;
+
+        let mut offset = 2;
+        let mut i = 0;
+        while i < self.langs.len() {
+            let bytes = self.langs[i].to_le_bytes();
+            buf[offset + 0] = bytes[0];
+            buf[offset + 1] = bytes[1];
+            i += 1;
+            offset += 2;
+        }
+        buf
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
+pub enum TransferType {
+    Control,
+    Isochronous(SynchronizationType, UsageType),
+    Bulk,
+    Interrupt,
+}
+impl TransferType {
+    #[allow(dead_code)]
+    fn as_eptyp(self) -> u32 {
+        match self {
+            TransferType::Control => 0,
+            TransferType::Isochronous(_, _) => 1,
+            TransferType::Bulk => 2,
+            TransferType::Interrupt => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
+pub enum SynchronizationType {
+    None = 0,
+    Asynchronous = 1,
+    Adaptive = 2,
+    Synchronous = 3,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[allow(dead_code, clippy::enum_variant_names)]
+pub enum UsageType {
+    DataEndpoint,
+    FeedbackEndpoint,
+    ExplicitFeedbackDataEndpoint,
+}
+
+pub struct DeviceClass(pub u8);
+impl DeviceClass {
+    pub const SPECIFIED_BY_INTERFACE: Self = Self(0x00);
+    pub const COMMUNICATIONS_AND_CDC: Self = Self(0x02);
+    pub const HUB: Self = Self(0x09);
+    pub const BILLBOARD: Self = Self(0x11);
+    pub const DIAGNOSTIC_DEVICE: Self = Self(0x3c);
+    pub const MISCELLANEOUS: Self = Self(0xef);
+    pub const VENDOR_SPECIFIED: Self = Self(0xff);
+}
+impl From<DeviceClass> for u8 {
+    fn from(val: DeviceClass) -> Self {
+        val.0
+    }
+}
+
+pub struct StringDescriptor<const BYTE_LEN: usize>(Aligned<A4, [u8; BYTE_LEN]>);
+
+impl<const BYTE_LEN: usize> StringDescriptor<BYTE_LEN> {
+    pub const fn const_from_ascii(s: &str) -> Self {
+        assert!(BYTE_LEN <= (u8::MAX as usize));
+        assert!(s.len() * 2 + 2 == BYTE_LEN);
+        let mut result = [0u8; BYTE_LEN];
+        result[0] = BYTE_LEN as u8;
+        result[1] = 0x03; // DescriptorType string
+
+        let s = s.as_bytes();
+        let mut i = 0;
+        while i < s.len() {
+            if s[i] >= 0x80 {
+                panic!("ascii characters only");
+            }
+            result[2 + i * 2] = s[i];
+            i += 1;
+        }
+        StringDescriptor(Aligned(result))
+    }
+    pub const fn as_ref(&self) -> StringDescriptorRef {
+        StringDescriptorRef(&self.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct StringDescriptorRef<'a>(&'a Aligned<A4, [u8]>);
+impl<'a> StringDescriptorRef<'a> {
+    pub const fn as_bytes(self) -> &'a Aligned<A4, [u8]> {
+        self.0
+    }
+}
+
+#[macro_export]
+macro_rules! string_descriptor {
+    ($s:expr) => {
+        $crate::StringDescriptor::<{ $s.len() * 2 + 2 }>::const_from_ascii($s)
+    };
+}
+
+#[derive(Debug)]
+pub struct DescriptorOverflowErr();
+
+pub fn hex_utf16_descriptor(dest: &mut [u8], src: &[u8]) -> Result<usize, DescriptorOverflowErr> {
+    const { assert!(cfg!(target_endian = "little")) };
+    const HEX_CHARS: [u8; 16] = *b"0123456789abcdef";
+    let total_len = src.len() * 4 + 2;
+    if dest.len() < total_len || total_len > 255 {
+        return Err(DescriptorOverflowErr());
+    }
+    dest[0] = total_len as u8;
+    dest[1] = DescriptorType::STRING.0;
+
+    let mut i = 2;
+    for src_byte in src.iter() {
+        dest[i] = HEX_CHARS[usize::from(*src_byte >> 4)];
+        dest[i + 1] = 0;
+        dest[i + 2] = HEX_CHARS[usize::from(*src_byte & 0xf)];
+        dest[i + 3] = 0;
+        i += 4;
+    }
+    Ok(total_len)
+}
+
+#[inline(always)]
+pub fn hex_utf16_descriptor_aligned<'a>(
+    dest: &'a mut Aligned<A4, [u8]>,
+    src: &[u8],
+) -> Result<&'a Aligned<A4, [u8]>, DescriptorOverflowErr> {
+    let len = hex_utf16_descriptor(dest, src)?;
+    Ok(&dest[..len])
+}
+
+#[cfg(test)]
+mod tests {
+
+    use super::*;
+
+    const CONFIG_DESC: ConfigDescriptor = ConfigDescriptor {
+        configuration_value: 1,
+        max_power: 250,
+        self_powered: false,
+        remote_wakeup: false,
+        interfaces: &[InterfaceDescriptor {
+            alternate_setting: 0,
+            interface_class: 0xff,
+            interface_sub_class: 0xff,
+            interface_protocol: 0xff,
+            endpoints: &[
+                EndpointDescriptor {
+                    direction: Direction::DeviceToHost,
+                    endpoint_num: 1,
+                    transfer_type: TransferType::Bulk,
+                    max_packet_size: 64,
+                    interval: 0,
+                },
+                EndpointDescriptor {
+                    direction: Direction::HostToDevice,
+                    endpoint_num: 2,
+                    transfer_type: TransferType::Bulk,
+                    max_packet_size: 64,
+                    interval: 0,
+                },
+            ],
+        }],
+    };
+    const CONFIG_DESC_RAW: [u8; CONFIG_DESC.total_size()] = CONFIG_DESC.serialize();
+
+    #[test]
+    fn test_config_desc() {
+        assert_eq!(
+            &CONFIG_DESC_RAW,
+            &[
+                0x09, 0x02, 0x20, 0x00, 0x01, 0x01, 0x00, 0x80, 0xfa, 0x09, 0x04, 0x00, 0x00, 0x02,
+                0xff, 0xff, 0xff, 0x00, 0x07, 0x05, 0x81, 0x02, 0x40, 0x00, 0x00, 0x07, 0x05, 0x02,
+                0x02, 0x40, 0x00, 0x00
+            ]
+        )
+    }
+
+    #[test]
+    fn test_string_descriptor() {
+        use core::ops::Deref;
+        const USB_VENDOR: StringDescriptorRef = string_descriptor!("Mutask").as_ref();
+        assert_eq!(
+            USB_VENDOR.as_bytes().deref(),
+            &[14, 3, b'M', 0, b'u', 0, b't', 0, b'a', 0, b's', 0, b'k', 0,]
+        );
+    }
+
+    #[test]
+    pub fn test_hex_utf16_descriptor() {
+        let mut buf = [0_u8; 80];
+        let len = hex_utf16_descriptor(&mut buf, &[0xab, 0x1c, 0xd2, 0xe3, 0x4f, 0x56, 0x78, 0x90])
+            .unwrap();
+        assert_eq!(
+            [
+                34, 3, b'a', 0, b'b', 0, b'1', 0, b'c', 0, b'd', 0, b'2', 0, b'e', 0, b'3', 0,
+                b'4', 0, b'f', 0, b'5', 0, b'6', 0, b'7', 0, b'8', 0, b'9', 0, b'0', 0
+            ],
+            &buf[..len]
+        );
+
+        // empty string; tight fit
+        let mut buf = [0_u8; 2];
+        let len = hex_utf16_descriptor(&mut buf, b"").unwrap();
+        assert_eq!(&[2, 3], &buf[..len]);
+
+        // 1 byte; tight fit
+        let mut buf = [0_u8; 6];
+        let len = hex_utf16_descriptor(&mut buf, &[0xca]).unwrap();
+        assert_eq!(&[6, 3, b'c', 0, b'a', 0], &buf[..len]);
+
+        // 2 bytes; tight fit
+        let mut buf = [0_u8; 10];
+        let len = hex_utf16_descriptor(&mut buf, &[0xca, 0xfe]).unwrap();
+        assert_eq!(&[10, 3, b'c', 0, b'a', 0, b'f', 0, b'e', 0], &buf[..len]);
+
+        // too small to fit descriptor
+        let mut buf = [0_u8; 1];
+        hex_utf16_descriptor(&mut buf, b"").unwrap_err();
+
+        // too small to fit 1 byte hex string
+        let mut buf = [0_u8; 5];
+        hex_utf16_descriptor(&mut buf, b"H").unwrap_err();
+
+        // too small to fit 2 byte hex string
+        let mut buf = [0_u8; 9];
+        hex_utf16_descriptor(&mut buf, b"Hi").unwrap_err();
+
+        // length too big to fit in length field
+        let mut buf = [0_u8; 258];
+        hex_utf16_descriptor(&mut buf, &[0x42_u8; 64]).unwrap_err();
+    }
+}
