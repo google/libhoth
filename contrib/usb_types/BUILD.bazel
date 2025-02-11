@@ -18,6 +18,7 @@ rust_library(
     name = "usb_types",
     srcs = [
         "descriptor.rs",
+        "driver.rs",
         "lib.rs",
     ],
     crate_name = "mutask_usb_types",

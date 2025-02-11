@@ -15,6 +15,7 @@
 #![cfg_attr(not(test), no_std)]
 
 mod descriptor;
+pub mod driver;
 
 use ufmt::derive::uDebug;
 
