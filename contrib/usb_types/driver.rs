@@ -33,10 +33,10 @@ pub trait UsbDriver {
     /// This function may fault or panic if endpoint_idx is invalid, or the hardware is misbehaving.
     fn transfer_in(&mut self, endpoint_idx: usize, data: &Aligned<A4, [u8]>, zlp: bool) -> usize;
 
-    /// Stalls an input endpoint. Note: the driver will automatically unstall all endpoints upon a USB reset.
+    /// Stalls an input endpoint. Note: the driver will automatically unstall all endpoints upon a USB reset or a new SETUP packet.
     fn stall_in(&mut self, endpoint_idx: usize, stalled: bool);
 
-    /// Stalls an output endpoint. Note: the driver will automatically unstall all endpoints upon a USB reset.
+    /// Stalls an output endpoint. Note: the driver will automatically unstall all endpoints upon a USB reset or a new SETUP packet.
     fn stall_out(&mut self, endpoint_idx: usize, stalled: bool);
 
     /// Sets the address the peripheral responds to. The USB stack must call
