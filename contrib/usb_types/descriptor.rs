@@ -398,9 +398,9 @@ pub fn hex_utf16_descriptor(dest: &mut [u8], src: &[u8]) -> Result<usize, Descri
 pub fn hex_utf16_descriptor_aligned<'a>(
     dest: &'a mut Aligned<A4, [u8]>,
     src: &[u8],
-) -> Result<&'a Aligned<A4, [u8]>, DescriptorOverflowErr> {
+) -> Result<StringDescriptorRef<'a>, DescriptorOverflowErr> {
     let len = hex_utf16_descriptor(dest, src)?;
-    Ok(&dest[..len])
+    Ok(StringDescriptorRef(&dest[..len]))
 }
 
 #[cfg(test)]

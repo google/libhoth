@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#![no_std]
+
 use aligned::Aligned;
 use aligned::A4;
 use mutask_usb_types::driver::{UsbDriver, UsbEvent, UsbPacket};
@@ -32,46 +34,98 @@ pub trait DescriptorSource {
 
 pub const EMPTY: &Aligned<A4, [u8]> = &Aligned([]);
 
-pub struct SimpleEp0<TDescriptorSource: DescriptorSource> {
+pub struct SimpleEp0 {
     new_address: Option<u8>,
-    descriptor_source: TDescriptorSource,
 }
 
-impl<TDescriptorSource: DescriptorSource> SimpleEp0<TDescriptorSource> {
-    /// A helper function to process a driver UsbEvent. This function should not
-    /// be called if the [`Self::handle_setup()`] and [`Self::handle_packet_sent()`] functions
-    /// are used instead.
-    pub fn handle_event<TDriver: UsbDriver>(
+pub enum UsbAction<'a> {
+    None,
+    TransferIn {
+        endpoint: u8,
+        data: &'a Aligned<A4, [u8]>,
+        zlp: bool,
+    },
+    StallInAndOut {
+        endpoint: u8,
+    },
+    SetAddress {
+        new_address: u8,
+    },
+}
+impl<'a> UsbAction<'a> {
+    pub fn merge(&mut self, new_action: UsbAction<'a>) {
+        match new_action {
+            UsbAction::None => {}
+            _ => *self = new_action,
+        }
+    }
+    pub fn run<TDriver: UsbDriver>(&mut self, driver: &mut TDriver) {
+        match self {
+            Self::None => {}
+            Self::TransferIn {
+                endpoint,
+                data,
+                zlp,
+            } => {
+                let bytes_transferred = driver.transfer_in(*endpoint, data, *zlp);
+                // Note: bytes_transferred is guaranteed to be a multiple of
+                // UsbDriver::MAX_PACKET_SIZE, which is guaranteed to be a
+                // multiple of 4.
+                if bytes_transferred != data.len() && (bytes_transferred & 3) == 0 {
+                    // We're not done yet...
+                    *data = &data[bytes_transferred..];
+                    return;
+                }
+            }
+            Self::SetAddress { new_address } => driver.set_address(*new_address),
+            Self::StallInAndOut { endpoint } => {
+                driver.stall_in(*endpoint, true);
+                driver.stall_out(*endpoint, true);
+            }
+        }
+        *self = UsbAction::None
+    }
+}
+
+impl SimpleEp0 {
+    pub fn new() -> Self {
+        Self { new_address: None }
+    }
+    /// A helper function to process a driver UsbEvent.
+    ///
+    /// This function returns the action that should be performed on the driver
+    /// (we can't take the driver as a parameter because the UsbPacket in the
+    /// event may capture the driver's lifetime).
+    pub fn handle_event<'a>(
         &mut self,
-        driver: &mut TDriver,
-        ev: UsbEvent<TDriver::Packet<'_>>,
-    ) {
+        ev: UsbEvent<impl UsbPacket>,
+        descriptor_source: &'a impl DescriptorSource,
+    ) -> UsbAction<'a> {
         match ev {
             UsbEvent::SetupPacket(pkt) => {
                 if pkt.endpoint_index() == 0 {
                     let mut packet = [0_u32; 2];
                     pkt.copy_to(&mut packet);
                     let setup = SetupPacket::new(packet);
-                    if let Some(data) = self.handle_setup(setup) {
-                        driver.transfer_in(0, data, data.is_empty());
-                    } else {
-                        driver.stall_in(0, true);
-                        driver.stall_out(0, true);
-                    }
+                    return self.handle_setup(setup, descriptor_source);
                 }
             }
             UsbEvent::PacketSent { endpoint } => {
                 if endpoint == 0 {
-                    self.handle_packet_sent(driver)
+                    return self.handle_packet_sent();
                 }
             }
             _ => {}
         }
+        UsbAction::None
     }
 
-    /// Process a SETUP transfer. If the request is accepted, the function should return Some() including the response data, or None
-    /// if the transfer should be stalled (for example, an unsupported request).
-    fn handle_setup(&mut self, setup_pkt: SetupPacket) -> Option<&Aligned<A4, [u8]>> {
+    /// Process a SETUP transfer, and return the action that should be performed.
+    fn handle_setup<'a, TDescriptorSource: DescriptorSource>(
+        &mut self,
+        setup_pkt: SetupPacket,
+        descriptor_source: &'a TDescriptorSource,
+    ) -> UsbAction<'a> {
         match setup_pkt.request() {
             Request::DEVICE_GET_DESCRIPTOR => {
                 let descriptor = DescriptorInfo::from(&setup_pkt);
@@ -87,7 +141,7 @@ impl<TDescriptorSource: DescriptorSource> SimpleEp0<TDescriptorSource> {
                         Some(TDescriptorSource::STRING_DESC_0_BYTES)
                     }
                     DescriptorInfo { ty: DescriptorType::STRING, index, .. } => {
-                        self.descriptor_source
+                        descriptor_source
                             .get_string(StringHandle(index), setup_pkt.index())
                             .map(|desc| desc.as_bytes())
                     }
@@ -97,27 +151,48 @@ impl<TDescriptorSource: DescriptorSource> SimpleEp0<TDescriptorSource> {
                     if response.len() > setup_pkt.length().into() {
                         *response = &(*response)[..setup_pkt.length().into()];
                     }
+                    UsbAction::TransferIn {
+                        endpoint: 0,
+                        data: response,
+                        zlp: response.is_empty(),
+                    }
+                } else {
+                    UsbAction::StallInAndOut { endpoint: 0 }
                 }
-                response
             }
             Request::DEVICE_SET_ADDRESS => {
                 self.new_address = Some(setup_pkt.value() as u8);
-                Some(EMPTY)
+                UsbAction::TransferIn {
+                    endpoint: 0,
+                    data: EMPTY,
+                    zlp: true,
+                }
             }
             Request::DEVICE_SET_CONFIGURATION => {
                 if setup_pkt.value() == 1 {
-                    Some(EMPTY)
+                    UsbAction::TransferIn {
+                        endpoint: 0,
+                        data: EMPTY,
+                        zlp: true,
+                    }
                 } else {
-                    None
+                    UsbAction::StallInAndOut { endpoint: 0 }
                 }
             }
-            _ => None,
+            _ => UsbAction::StallInAndOut { endpoint: 0 },
         }
     }
-    fn handle_packet_sent<TDriver: UsbDriver>(&mut self, driver: &mut TDriver) {
+    fn handle_packet_sent(&mut self) -> UsbAction<'static> {
         if let Some(new_address) = self.new_address.take() {
             // Now that the transfer is complete it's safe to change the address..
-            driver.set_address(new_address);
+            return UsbAction::SetAddress { new_address };
         }
+        UsbAction::None
+    }
+}
+
+impl Default for SimpleEp0 {
+    fn default() -> Self {
+        Self::new()
     }
 }
