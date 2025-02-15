@@ -1,0 +1,252 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#![cfg_attr(not(test), no_std)]
+
+use core::cmp::min;
+use mutask_flash_driver::{FlashDriver, FlashErr};
+use mutask_types::Blocking;
+
+pub trait Flash {
+    const PAGE_SIZE: usize;
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), FlashErr>;
+    fn erase_page(&mut self, start_addr: usize) -> Result<(), FlashErr>;
+    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), FlashErr>;
+}
+
+pub struct BlockingFlash<TDriver: FlashDriver, TBlocking: Blocking> {
+    pub driver: TDriver,
+    pub blocking: TBlocking,
+}
+
+impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver, TBlocking> {
+    const PAGE_SIZE: usize = TDriver::PAGE_SIZE;
+
+    fn read(&mut self, start_addr: usize, mut buf: &mut [u8]) -> Result<(), FlashErr> {
+        let mut addr = start_addr;
+        let align_skip_len = addr & (TDriver::READ_ALIGNMENT - 1);
+        if (align_skip_len) != 0 {
+            assert!(TDriver::READ_ALIGNMENT <= 16);
+            let mut tmp = [0_u8; 16];
+            let prefix_count = min(TDriver::READ_ALIGNMENT - align_skip_len, buf.len());
+            self.driver
+                .read(addr & !(TDriver::READ_ALIGNMENT - 1), &mut tmp)?;
+            buf[..prefix_count].copy_from_slice(&tmp[align_skip_len..][..prefix_count]);
+            buf = &mut buf[prefix_count..];
+            addr += prefix_count;
+        }
+        for buf_chunk in buf.chunks_mut(TDriver::MAX_READ_SIZE) {
+            self.driver.read(addr, buf_chunk)?;
+            addr += buf_chunk.len();
+        }
+        Ok(())
+    }
+    fn erase_page(&mut self, start_addr: usize) -> Result<(), FlashErr> {
+        self.driver.start_erase_page(start_addr)?;
+        self.blocking.wait_for_notification();
+        self.driver.complete_op()
+    }
+    fn program(&mut self, start_addr: usize, mut data: &[u8]) -> Result<(), FlashErr> {
+        assert!(
+            TDriver::PROGRAM_WINDOW_SIZE.count_ones() == 1,
+            "TDriver::PROGRAM_WINDOW_SIZE must be a power of 2"
+        );
+        let window_mask = TDriver::PROGRAM_WINDOW_SIZE - 1;
+        let mut addr = start_addr;
+        while !data.is_empty() {
+            let chunk = &data[..min(
+                data.len(),
+                TDriver::PROGRAM_WINDOW_SIZE - (addr & window_mask),
+            )];
+            self.driver.start_program(addr, chunk)?;
+            self.blocking.wait_for_notification();
+            self.driver.complete_op()?;
+            data = &data[chunk.len()..];
+            addr += chunk.len();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    pub struct FakeBlocking();
+    impl Blocking for FakeBlocking {
+        fn wait_for_notification(&self) {}
+    }
+
+    #[derive(Clone)]
+    pub struct FakeFlashDriver {
+        pub data: Vec<u8>,
+        pub check_err_result: Result<(), FlashErr>,
+    }
+    impl FakeFlashDriver {
+        pub fn new(data: Vec<u8>) -> Self {
+            Self {
+                data,
+                check_err_result: Ok(()),
+            }
+        }
+    }
+    impl FlashDriver for FakeFlashDriver {
+        const PAGE_SIZE: usize = 2048;
+        const PROGRAM_WINDOW_SIZE: usize = 64;
+        const MAX_READ_SIZE: usize = 4096;
+        const READ_ALIGNMENT: usize = 4;
+        const PROGRAM_ALIGNMENT: usize = 8;
+
+        fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), FlashErr> {
+            assert!(start_addr.checked_add(buf.len()).unwrap() <= self.data.len());
+            assert!(buf.len() <= Self::MAX_READ_SIZE);
+            assert!(start_addr % Self::READ_ALIGNMENT == 0);
+            buf.copy_from_slice(&self.data[start_addr..][..buf.len()]);
+            Ok(())
+        }
+        fn start_erase_page(&mut self, start_addr: usize) -> Result<(), FlashErr> {
+            assert!(start_addr.checked_add(Self::PAGE_SIZE).unwrap() <= self.data.len());
+            assert!(start_addr % Self::PAGE_SIZE == 0);
+            self.data[start_addr..][..Self::PAGE_SIZE].fill(0xff);
+            Ok(())
+        }
+        fn start_program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), FlashErr> {
+            assert!(start_addr.checked_add(data.len()).unwrap() <= self.data.len());
+            assert!(
+                data.len() <= Self::PROGRAM_WINDOW_SIZE,
+                "Program window violation"
+            );
+            let end_addr = start_addr.wrapping_add(data.len());
+            assert!(
+                start_addr / Self::PROGRAM_WINDOW_SIZE
+                    == (end_addr - 1) / Self::PROGRAM_WINDOW_SIZE,
+                "Program window violation"
+            );
+            for (dest, src) in self.data[start_addr..end_addr].iter_mut().zip(data) {
+                *dest &= *src;
+            }
+            Ok(())
+        }
+        fn is_busy(&mut self) -> bool {
+            false
+        }
+        fn complete_op(&mut self) -> Result<(), FlashErr> {
+            self.check_err_result
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "Program window violation")]
+    pub fn test_fake_flash_program_window_violation_0() {
+        let mut flash_driver = FakeFlashDriver::new((0..255).collect());
+        flash_driver.start_program(0x3c, &[0x42; 5]).unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "Program window violation")]
+    pub fn test_fake_flash_program_window_violation_1() {
+        let mut flash_driver = FakeFlashDriver::new((0..255).collect());
+        flash_driver.start_program(0x0, &[0; 68]).unwrap();
+    }
+
+    #[test]
+    pub fn test_fake_flash_full_program_window() {
+        let mut flash_driver = FakeFlashDriver::new((0..255).collect());
+        flash_driver.start_program(0x40, &[0; 0x40]).unwrap();
+        assert_eq!(flash_driver.data[0x40..0x80], [0; 0x40]);
+    }
+
+    #[test]
+    pub fn test_read() {
+        let flash_driver = FakeFlashDriver::new((0..255).collect());
+
+        let mut flash = BlockingFlash {
+            driver: flash_driver,
+            blocking: FakeBlocking(),
+        };
+
+        let mut buf = [0_u8; 4];
+        flash.read(0, &mut buf).unwrap();
+        assert_eq!(buf, [0_u8, 1, 2, 3]);
+
+        let mut buf = [0_u8; 4];
+        flash.read(1, &mut buf).unwrap();
+        assert_eq!(buf, [1, 2, 3, 4]);
+
+        let mut buf = [0_u8; 4];
+        flash.read(2, &mut buf).unwrap();
+        assert_eq!(buf, [2, 3, 4, 5]);
+
+        let mut buf = [0_u8; 4];
+        flash.read(3, &mut buf).unwrap();
+        assert_eq!(buf, [3, 4, 5, 6]);
+
+        let mut buf = [0_u8; 6];
+        flash.read(3, &mut buf).unwrap();
+        assert_eq!(buf, [3, 4, 5, 6, 7, 8]);
+
+        for i in 0..32 {
+            let mut buf = [0_u8; 32];
+            flash.read(0, &mut buf[..i]).unwrap();
+            assert_eq!(&buf[..i], &flash.driver.data[..i]);
+        }
+
+        for i in 0..32 {
+            let mut buf = [0_u8; 32];
+            flash.read(32 - i, &mut buf[..i]).unwrap();
+            assert_eq!(&buf[..i], &flash.driver.data[32 - i..32]);
+        }
+    }
+
+    #[test]
+    pub fn test_erase() {
+        let mut flash = BlockingFlash {
+            driver: FakeFlashDriver::new(vec![0x42; 0x4000]),
+            blocking: FakeBlocking(),
+        };
+        flash.erase_page(0x0800).unwrap();
+        assert_eq!(flash.driver.data[0x0000..0x0800], [0x42; 0x0800]);
+        assert_eq!(flash.driver.data[0x0800..0x1000], [0xff; 0x0800]);
+        assert_eq!(flash.driver.data[0x1000..0x4000], [0x42; 0x3000]);
+
+        flash.erase_page(0x3000).unwrap();
+        assert_eq!(flash.driver.data[0x0000..0x0800], [0x42; 0x0800]);
+        assert_eq!(flash.driver.data[0x0800..0x1000], [0xff; 0x0800]);
+        assert_eq!(flash.driver.data[0x1000..0x3000], [0x42; 0x2000]);
+        assert_eq!(flash.driver.data[0x3000..0x3800], [0xff; 0x0800]);
+        assert_eq!(flash.driver.data[0x3800..0x4000], [0x42; 0x0800]);
+    }
+
+    #[test]
+    pub fn test_program() {
+        let mut flash = BlockingFlash {
+            driver: FakeFlashDriver::new(vec![0xff; 8192]),
+            blocking: FakeBlocking(),
+        };
+
+        flash
+            .program(0x3c, &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15])
+            .unwrap();
+        assert_eq!(
+            flash.driver.data[0x38..0x44],
+            [0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xff, 0xff]
+        );
+
+        flash.program(0x40, &[0x24, 0x25]).unwrap();
+        assert_eq!(
+            flash.driver.data[0x38..0x44],
+            [0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x04, 0x05, 0xff, 0xff]
+        );
+    }
+}
