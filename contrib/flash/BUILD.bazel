@@ -23,6 +23,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "@crates//:ufmt",
+        "@mutask//types:mutask-types",
     ],
 )
 

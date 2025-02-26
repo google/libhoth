@@ -14,16 +14,7 @@
 
 #![no_std]
 
-#[derive(Debug, ufmt::derive::uDebug, Clone, Copy)]
-pub enum FlashErr {
-    Busy,
-    EraseInvalidAddress,
-    BadAlignment,
-    ReadTooLong,
-    ProgramExceedsWindowSize,
-    ProgramSpansWindowBoundary,
-    FlashErr(u8),
-}
+use mutask_types::error::ErrorCode;
 
 pub trait FlashDriver {
     const PAGE_SIZE: usize;
@@ -32,9 +23,9 @@ pub trait FlashDriver {
     const READ_ALIGNMENT: usize;
     const PROGRAM_ALIGNMENT: usize;
 
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), FlashErr>;
-    fn start_erase_page(&mut self, start_addr: usize) -> Result<(), FlashErr>;
-    fn start_program(&mut self, start_address: usize, data: &[u8]) -> Result<(), FlashErr>;
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
+    fn start_erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
+    fn start_program(&mut self, start_address: usize, data: &[u8]) -> Result<(), ErrorCode>;
     fn is_busy(&mut self) -> bool;
-    fn complete_op(&mut self) -> Result<(), FlashErr>;
+    fn complete_op(&mut self) -> Result<(), ErrorCode>;
 }

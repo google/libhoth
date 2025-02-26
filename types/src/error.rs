@@ -67,6 +67,16 @@ impl uDisplay for ErrorCode {
         uwrite!(f, "0x{:x}", self.0.get())
     }
 }
+impl core::fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "0x{:x}", self.0.get())
+    }
+}
+impl core::fmt::Debug for ErrorCode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Display::fmt(self, f)
+    }
+}
 
 pub const KERN_UNKNOWN: ErrorCode = ErrorCode::new_const(0xb6e8_0000);
 
@@ -101,3 +111,13 @@ pub const KERN_FAULT_TRAP_WITH_CORRUPT_MSCRATCH: ErrorCode = ErrorCode::new_cons
 pub const KERN_FAULT_PLIC_CLAIM_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_000f);
 pub const KERN_FAULT_IRQ_COMPLETE_CALLED_NO_TASK_INDEX: ErrorCode =
     ErrorCode::new_const(0x78b8_0010);
+
+pub const FLASH_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x3326);
+pub const FLASH_GENERIC_BUSY: ErrorCode = FLASH_GENERIC.sub_error(0);
+pub const FLASH_GENERIC_ERASE_INVALID_ADDR: ErrorCode = FLASH_GENERIC.sub_error(1);
+pub const FLASH_GENERIC_BAD_ALIGNMENT: ErrorCode = FLASH_GENERIC.sub_error(2);
+pub const FLASH_GENERIC_READ_TOO_LONG: ErrorCode = FLASH_GENERIC.sub_error(3);
+pub const FLASH_GENERIC_PROGRAM_EXCEEDS_WINDOW_SIZE: ErrorCode = FLASH_GENERIC.sub_error(4);
+pub const FLASH_GENERIC_PROGRAM_SPANS_WINDOW_BOUNDARY: ErrorCode = FLASH_GENERIC.sub_error(5);
+
+pub const FLASH_OPENTITAN: ErrorPrefix = ErrorPrefix::new_const(0xcd7e);

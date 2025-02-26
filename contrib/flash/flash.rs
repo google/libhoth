@@ -15,14 +15,14 @@
 #![cfg_attr(not(test), no_std)]
 
 use core::cmp::min;
-use mutask_flash_driver::{FlashDriver, FlashErr};
-use mutask_types::Blocking;
+use mutask_flash_driver::FlashDriver;
+use mutask_types::{error::ErrorCode, Blocking};
 
 pub trait Flash {
     const PAGE_SIZE: usize;
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), FlashErr>;
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), FlashErr>;
-    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), FlashErr>;
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
+    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
+    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
 }
 
 pub struct BlockingFlash<TDriver: FlashDriver, TBlocking: Blocking> {
@@ -33,7 +33,7 @@ pub struct BlockingFlash<TDriver: FlashDriver, TBlocking: Blocking> {
 impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver, TBlocking> {
     const PAGE_SIZE: usize = TDriver::PAGE_SIZE;
 
-    fn read(&mut self, start_addr: usize, mut buf: &mut [u8]) -> Result<(), FlashErr> {
+    fn read(&mut self, start_addr: usize, mut buf: &mut [u8]) -> Result<(), ErrorCode> {
         let mut addr = start_addr;
         let align_skip_len = addr & (TDriver::READ_ALIGNMENT - 1);
         if (align_skip_len) != 0 {
@@ -52,12 +52,12 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver,
         }
         Ok(())
     }
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), FlashErr> {
+    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
         self.driver.start_erase_page(start_addr)?;
         self.blocking.wait_for_notification();
         self.driver.complete_op()
     }
-    fn program(&mut self, start_addr: usize, mut data: &[u8]) -> Result<(), FlashErr> {
+    fn program(&mut self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
         assert!(
             TDriver::PROGRAM_WINDOW_SIZE.count_ones() == 1,
             "TDriver::PROGRAM_WINDOW_SIZE must be a power of 2"
@@ -91,7 +91,7 @@ mod test {
     #[derive(Clone)]
     pub struct FakeFlashDriver {
         pub data: Vec<u8>,
-        pub check_err_result: Result<(), FlashErr>,
+        pub check_err_result: Result<(), ErrorCode>,
     }
     impl FakeFlashDriver {
         pub fn new(data: Vec<u8>) -> Self {
@@ -108,20 +108,20 @@ mod test {
         const READ_ALIGNMENT: usize = 4;
         const PROGRAM_ALIGNMENT: usize = 8;
 
-        fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), FlashErr> {
+        fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
             assert!(start_addr.checked_add(buf.len()).unwrap() <= self.data.len());
             assert!(buf.len() <= Self::MAX_READ_SIZE);
             assert!(start_addr % Self::READ_ALIGNMENT == 0);
             buf.copy_from_slice(&self.data[start_addr..][..buf.len()]);
             Ok(())
         }
-        fn start_erase_page(&mut self, start_addr: usize) -> Result<(), FlashErr> {
+        fn start_erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
             assert!(start_addr.checked_add(Self::PAGE_SIZE).unwrap() <= self.data.len());
             assert!(start_addr % Self::PAGE_SIZE == 0);
             self.data[start_addr..][..Self::PAGE_SIZE].fill(0xff);
             Ok(())
         }
-        fn start_program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), FlashErr> {
+        fn start_program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
             assert!(start_addr.checked_add(data.len()).unwrap() <= self.data.len());
             assert!(
                 data.len() <= Self::PROGRAM_WINDOW_SIZE,
@@ -141,7 +141,7 @@ mod test {
         fn is_busy(&mut self) -> bool {
             false
         }
-        fn complete_op(&mut self) -> Result<(), FlashErr> {
+        fn complete_op(&mut self) -> Result<(), ErrorCode> {
             self.check_err_result
         }
     }
