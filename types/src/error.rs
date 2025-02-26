@@ -121,3 +121,7 @@ pub const FLASH_GENERIC_PROGRAM_EXCEEDS_WINDOW_SIZE: ErrorCode = FLASH_GENERIC.s
 pub const FLASH_GENERIC_PROGRAM_SPANS_WINDOW_BOUNDARY: ErrorCode = FLASH_GENERIC.sub_error(5);
 
 pub const FLASH_OPENTITAN: ErrorPrefix = ErrorPrefix::new_const(0xcd7e);
+
+pub const IPC_BAD_REQ_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0000);
+pub const IPC_RESPONSE_TOO_LARGE: ErrorCode = ErrorCode::new_const(0xae1e_0001);
+pub const IPC_UNKNOWN_OP: ErrorCode = ErrorCode::new_const(0xae1e_0002);
