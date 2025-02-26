@@ -15,6 +15,8 @@
 use aligned::{Aligned, A4};
 use core::mem::MaybeUninit;
 
+use crate::SetupPacket;
+
 /// A trait implemented by drivers for USB peripheral controllers.
 pub trait UsbDriver {
     const MAX_PACKET_SIZE: usize;
@@ -70,7 +72,10 @@ pub trait UsbPacket {
 
 pub enum UsbEvent<TPacket: UsbPacket> {
     /// A SETUP packet has been received from the host. It can be read with TPacket::copy_to()...
-    SetupPacket(TPacket),
+    SetupPacket {
+        pkt: SetupPacket,
+        endpoint: u8,
+    },
 
     /// An OUT packet has been received from the host. It can be read with TPacket::copy_to()...
     DataOutPacket(TPacket),

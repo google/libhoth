@@ -102,12 +102,9 @@ impl SimpleEp0 {
         descriptor_source: &'a impl DescriptorSource,
     ) -> UsbAction<'a> {
         match ev {
-            UsbEvent::SetupPacket(pkt) => {
-                if pkt.endpoint_index() == 0 {
-                    let mut packet = [0_u32; 2];
-                    pkt.copy_to(&mut packet);
-                    let setup = SetupPacket::new(packet);
-                    return self.handle_setup(setup, descriptor_source);
+            UsbEvent::SetupPacket { endpoint, pkt } => {
+                if endpoint == 0 {
+                    return self.handle_setup(pkt, descriptor_source);
                 }
             }
             UsbEvent::PacketSent { endpoint } => {
