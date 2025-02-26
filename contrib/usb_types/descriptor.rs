@@ -16,9 +16,40 @@ use core::mem::size_of;
 
 use aligned::{Aligned, A4};
 
+pub const USB_CLASS_AUDIO: u8 = 0x01;
+pub const USB_CLASS_COMMUNIATIONS: u8 = 0x02;
+pub const USB_CLASS_HID: u8 = 0x03;
+pub const USB_CLASS_PHYSICAL: u8 = 0x05;
+pub const USB_CLASS_IMAGE: u8 = 0x06;
+pub const USB_CLASS_PRINTER: u8 = 0x07;
+pub const USB_CLASS_MASS_STORAGE: u8 = 0x08;
+pub const USB_CLASS_HUB: u8 = 0x09;
+pub const USB_CLASS_CDC_DATA: u8 = 0x0a;
+pub const USB_CLASS_SMART_CARD: u8 = 0x0b;
+pub const USB_CLASS_CONTENT_SECURITY: u8 = 0x0d;
+pub const USB_CLASS_VIDEO: u8 = 0x0e;
+pub const USB_CLASS_PERSONAL_HEALTHCARE: u8 = 0x0f;
+pub const USB_CLASS_AUDIO_VIDEO: u8 = 0x10;
+pub const USB_CLASS_BILLBOARD: u8 = 0x11;
+pub const USB_CLASS_USB_TYPEC_BRIDGE: u8 = 0x12;
+pub const USB_CLASS_BULK_DISPLAY: u8 = 0x13;
+pub const USB_CLASS_MCTP: u8 = 0x14;
+pub const USB_CLASS_I3C: u8 = 0x3c;
+pub const USB_CLASS_DIAGNOSTIC_DEVICE: u8 = 0xdc;
+pub const USB_CLASS_WIRELESS_CONTROLLER: u8 = 0xe0;
+pub const USB_CLASS_MISC: u8 = 0xef;
+pub const USB_CLASS_APPLICATION_SPECIFIC: u8 = 0xfe;
+pub const USB_CLASS_VENDOR: u8 = 0xff;
+
+pub const USB_SUBCLASS_APPLICATION_SPECIFIC_DFU: u8 = 0x01;
+
+pub const USB_PROTOCOL_APPLICATION_SPECIFIC_DFU_RUNTIME_MODE: u8 = 0x01;
+pub const USB_PROTOCOL_APPLICATION_SPECIFIC_DFU_DFU_MODE: u8 = 0x02;
+
 use crate::{DescriptorType, Direction};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
+#[repr(transparent)]
 pub struct StringHandle(pub u8);
 
 pub struct DeviceDescriptor {
@@ -141,6 +172,7 @@ pub struct InterfaceDescriptor {
     pub interface_class: u8,
     pub interface_sub_class: u8,
     pub interface_protocol: u8,
+    pub func_descs: &'static [FunctionalDescriptor],
     pub endpoints: &'static [EndpointDescriptor],
 }
 impl InterfaceDescriptor {
@@ -148,6 +180,11 @@ impl InterfaceDescriptor {
 
     const fn total_size(&self) -> usize {
         let mut result = Self::SIZE;
+        let mut i = 0;
+        while i < self.func_descs.len() {
+            result += self.func_descs[i].total_size();
+            i += 1;
+        }
         let mut i = 0;
         while i < self.endpoints.len() {
             result += self.endpoints[i].total_size();
@@ -176,6 +213,13 @@ impl InterfaceDescriptor {
         // iInterface
         buf[8] = 0;
         let mut offset = 9;
+
+        let mut i = 0;
+        while i < self.func_descs.len() {
+            self.func_descs[i].serialize(&mut buf, offset);
+            offset += self.func_descs[i].total_size();
+            i += 1;
+        }
 
         let mut i = 0;
         while i < self.endpoints.len() {
@@ -403,6 +447,70 @@ pub fn hex_utf16_descriptor_aligned<'a>(
     Ok(StringDescriptorRef(&dest[..len]))
 }
 
+pub struct DfuFunctionalDescriptor {
+    /// New firmware can be received from the host
+    pub can_download: bool,
+    /// Current firmware can be sent back to the host
+    pub can_upload: bool,
+    /// Device can still communicate with the host after the manifestation phase.
+    pub manifestation_tolerant: bool,
+    /// Device will detach from the USB bus autonomously after receiving
+    /// DFU_DETACH; the host does not need to explicitly issue a bus reset.
+    pub will_detach: bool,
+    /// Timeout the device will wait to be reset by host after receiving DFU_DETACH.
+    pub detach_timeout_ms: u16,
+    /// The number of bytes the device can receive per control request.
+    pub transfer_size: u16,
+}
+impl DfuFunctionalDescriptor {
+    pub const fn total_size(&self) -> usize {
+        9
+    }
+    pub const fn serialize(&self, dest: &mut [u8], offset: usize) {
+        const fn bit(index: u8, val: bool) -> u8 {
+            (if val { 1 } else { 0 }) << index
+        }
+        const fn copy_u16(dest: &mut [u8], index: usize, val: u16) {
+            let bytes = val.to_le_bytes();
+            dest[index] = bytes[0];
+            dest[index + 1] = bytes[1];
+        }
+        // sizeof descriptor
+        dest[offset] = 9;
+        // bDescriptorType = DFU Functional
+        dest[offset + 1] = 0x21;
+        // bmAttributes
+        dest[offset + 2] = bit(0, self.can_download)
+            | bit(1, self.can_upload)
+            | bit(2, self.manifestation_tolerant)
+            | bit(3, self.will_detach);
+        copy_u16(dest, offset + 3, self.detach_timeout_ms);
+        copy_u16(dest, offset + 5, self.transfer_size);
+        // bcdDFUVersion
+        copy_u16(dest, offset + 7, 0x0100);
+    }
+}
+
+// This should be a trait, but traits can't be used from const functions :(
+pub enum FunctionalDescriptor {
+    Dfu(DfuFunctionalDescriptor),
+}
+
+impl FunctionalDescriptor {
+    pub const fn total_size(&self) -> usize {
+        match self {
+            Self::Dfu(dfu) => dfu.total_size(),
+        }
+    }
+    #[allow(clippy::identity_op)]
+    pub const fn serialize(&self, dest: &mut [u8], offset: usize) {
+        assert!(offset + self.total_size() <= dest.len());
+        match self {
+            Self::Dfu(dfu) => dfu.serialize(dest, offset),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -418,6 +526,7 @@ mod tests {
             interface_class: 0xff,
             interface_sub_class: 0xff,
             interface_protocol: 0xff,
+            func_descs: &[],
             endpoints: &[
                 EndpointDescriptor {
                     direction: Direction::DeviceToHost,
@@ -446,6 +555,40 @@ mod tests {
                 0x09, 0x02, 0x20, 0x00, 0x01, 0x01, 0x00, 0x80, 0xfa, 0x09, 0x04, 0x00, 0x00, 0x02,
                 0xff, 0xff, 0xff, 0x00, 0x07, 0x05, 0x81, 0x02, 0x40, 0x00, 0x00, 0x07, 0x05, 0x02,
                 0x02, 0x40, 0x00, 0x00
+            ]
+        )
+    }
+
+    #[test]
+    fn test_config_desc_dfu() {
+        const CONFIG_DESC_DFU: ConfigDescriptor = ConfigDescriptor {
+            configuration_value: 1,
+            max_power: 250,
+            self_powered: false,
+            remote_wakeup: false,
+            interfaces: &[InterfaceDescriptor {
+                alternate_setting: 0,
+                interface_class: 0xfe,
+                interface_sub_class: 0x01,
+                interface_protocol: 0x02,
+                func_descs: &[FunctionalDescriptor::Dfu(DfuFunctionalDescriptor {
+                    can_download: true,
+                    can_upload: false,
+                    manifestation_tolerant: true,
+                    will_detach: true,
+                    transfer_size: 2048,
+                    detach_timeout_ms: 8000,
+                })],
+                endpoints: &[],
+            }],
+        };
+        const CONFIG_DESC_BYTES: [u8; CONFIG_DESC_DFU.total_size()] = CONFIG_DESC_DFU.serialize();
+
+        assert_eq!(
+            &CONFIG_DESC_BYTES,
+            &[
+                0x09, 0x02, 0x1b, 0x00, 0x01, 0x01, 0x00, 0x80, 0xfa, 0x09, 0x04, 0x00, 0x00, 0x00,
+                0xfe, 0x01, 0x02, 0x00, 0x09, 0x21, 0x0d, 0x40, 0x1f, 0x00, 0x08, 0x00, 0x01
             ]
         )
     }
