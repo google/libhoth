@@ -14,6 +14,7 @@
 
 use core::num::NonZero;
 
+use ufmt::uDebug;
 use ufmt::uDisplay;
 use ufmt::uwrite;
 
@@ -65,6 +66,14 @@ impl uDisplay for ErrorCode {
         W: ufmt::uWrite + ?Sized,
     {
         uwrite!(f, "0x{:x}", self.0.get())
+    }
+}
+impl uDebug for ErrorCode {
+    fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
+    where
+        W: ufmt::uWrite + ?Sized,
+    {
+        uDisplay::fmt(self, f)
     }
 }
 impl core::fmt::Display for ErrorCode {
