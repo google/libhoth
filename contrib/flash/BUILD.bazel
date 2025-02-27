@@ -44,3 +44,18 @@ rust_test(
     name = "flash_test",
     crate = ":flash",
 )
+
+rust_library(
+    name = "flash_ipc",
+    srcs = [
+        "flash_ipc.rs",
+    ],
+    crate_name = "mutask_flash_ipc",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flash",
+        "@crates//:zerocopy",
+        "@mutask//types:mutask-types",
+        "@mutask//userlib:mutask-userlib",
+    ],
+)
