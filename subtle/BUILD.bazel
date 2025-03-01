@@ -20,4 +20,7 @@ rust_library(
         "src/**/*.rs",
     ]),
     visibility = ["//visibility:public"],
+    deps = [
+        "@crates//:zerocopy",
+    ],
 )

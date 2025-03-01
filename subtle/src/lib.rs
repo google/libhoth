@@ -14,7 +14,8 @@
 
 #![no_std]
 
-use core::mem::MaybeUninit;
+use core::mem::{self, MaybeUninit};
+use core::slice;
 
 pub mod raw_slice;
 
@@ -30,4 +31,20 @@ pub unsafe fn slice_assume_init<T>(slice: &[MaybeUninit<T>]) -> &[T] {
     // (https://doc.rust-lang.org/std/mem/union.MaybeUninit.html#layout-1),
     // and the caller guarantees that `slice` is initialized.
     unsafe { &*(slice as *const [MaybeUninit<T>] as *const [T]) }
+}
+
+/// Same as zerocopy::IntoBytes::as_bytes(), but available from a const context.
+pub const fn as_bytes<T: zerocopy::IntoBytes + zerocopy::Immutable>(val: &T) -> &[u8] {
+    let len = mem::size_of_val(val);
+    let ptr: *const T = val;
+    // Safety:
+    unsafe { slice::from_raw_parts(ptr.cast::<u8>(), len) }
+}
+
+/// Same as zerocopy::IntoBytes::as_mut_bytes(), but available from a const context.
+pub const fn as_mut_bytes<T: zerocopy::IntoBytes + zerocopy::FromBytes>(val: &mut T) -> &mut [u8] {
+    let len = mem::size_of_val(val);
+    let ptr: *mut T = val;
+    // Safety:
+    unsafe { slice::from_raw_parts_mut(ptr.cast::<u8>(), len) }
 }
