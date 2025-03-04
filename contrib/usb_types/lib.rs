@@ -145,7 +145,7 @@ impl Request {
         Direction::HostToDevice,
         RequestType::Standard,
         Recipient::Interface,
-        0x11,
+        0x0b,
     );
     pub const ENDPOINT_GET_STATUS: Self = Self::new(
         Direction::DeviceToHost,
@@ -194,7 +194,7 @@ mod request_tests {
         assert_eq!(u16::from(Request::INTERFACE_CLEAR_FEATURE), 0x0101);
         assert_eq!(u16::from(Request::INTERFACE_SET_FEATURE), 0x0301);
         assert_eq!(u16::from(Request::INTERFACE_GET_INTERFACE), 0x0a81);
-        assert_eq!(u16::from(Request::INTERFACE_SET_INTERFACE), 0x1101);
+        assert_eq!(u16::from(Request::INTERFACE_SET_INTERFACE), 0x0b01);
         assert_eq!(u16::from(Request::ENDPOINT_GET_STATUS), 0x0082);
         assert_eq!(u16::from(Request::ENDPOINT_CLEAR_FEATURE), 0x0102);
         assert_eq!(u16::from(Request::ENDPOINT_SET_FEATURE), 0x0302);
