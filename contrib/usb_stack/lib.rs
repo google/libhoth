@@ -73,7 +73,7 @@ impl<'a> UsbAction<'a> {
                 // Note: bytes_transferred is guaranteed to be a multiple of
                 // UsbDriver::MAX_PACKET_SIZE, which is guaranteed to be a
                 // multiple of 4.
-                if bytes_transferred != data.len() && (bytes_transferred & 3) == 0 {
+                if bytes_transferred < data.len() && (bytes_transferred & 3) == 0 {
                     // We're not done yet...
                     *data = &data[bytes_transferred..];
                     return;
