@@ -120,6 +120,7 @@ pub const KERN_FAULT_TRAP_WITH_CORRUPT_MSCRATCH: ErrorCode = ErrorCode::new_cons
 pub const KERN_FAULT_PLIC_CLAIM_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_000f);
 pub const KERN_FAULT_IRQ_COMPLETE_CALLED_NO_TASK_INDEX: ErrorCode =
     ErrorCode::new_const(0x78b8_0010);
+pub const KERN_FAULT_BAD_CONFIG_IRQ_INDEX: ErrorCode = ErrorCode::new_const(0x78b8_0011);
 
 pub const FLASH_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x3326);
 pub const FLASH_GENERIC_BUSY: ErrorCode = FLASH_GENERIC.sub_error(0);
