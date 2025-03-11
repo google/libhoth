@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use core::ops::Add;
+use core::ops::Mul;
 use core::ops::Sub;
 
 use ufmt::uDisplay;
@@ -81,7 +82,7 @@ impl Sub<Duration> for Instant {
 }
 
 #[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Duration(pub u64);
 impl Add<Instant> for Duration {
     type Output = Instant;
@@ -102,6 +103,20 @@ impl Sub<Duration> for Duration {
 
     fn sub(self, rhs: Duration) -> Self::Output {
         Duration(self.0.wrapping_sub(rhs.0))
+    }
+}
+impl Mul<u64> for Duration {
+    type Output = Duration;
+
+    fn mul(self, rhs: u64) -> Self::Output {
+        Duration(self.0.wrapping_mul(rhs))
+    }
+}
+impl Mul<Duration> for u64 {
+    type Output = Duration;
+
+    fn mul(self, rhs: Duration) -> Self::Output {
+        Duration(rhs.0.wrapping_mul(self))
     }
 }
 

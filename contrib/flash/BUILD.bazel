@@ -59,3 +59,26 @@ rust_library(
         "@mutask//userlib:mutask-userlib",
     ],
 )
+
+rust_library(
+    name = "sfdp",
+    srcs = [
+        "sfdp.rs",
+    ],
+    crate_name = "mutask_sfdp",
+    proc_macro_deps = [
+        "@crates//:bitfield-struct",
+        "@crates//:zerocopy-derive",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//contrib/io",
+        "//types:mutask-types",
+        "@crates//:zerocopy",
+    ],
+)
+
+rust_test(
+    name = "sfdp_test",
+    crate = ":sfdp",
+)
