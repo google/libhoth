@@ -19,7 +19,10 @@ const _: () = assert!(cfg!(target_endian = "little"));
 use bitfield_struct::bitfield;
 use core::mem::offset_of;
 use mutask_io::RandomRead;
-use mutask_types::time::Duration;
+use mutask_types::{
+    error::{self, ErrorCode},
+    time::Duration,
+};
 use zerocopy::{FromZeros, IntoBytes};
 use zerocopy_derive::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
@@ -1311,29 +1314,17 @@ pub struct BasicFlashWord23 {
     pub fast_read_4s_4d_4d_instr: u8,
 }
 
-#[derive(Debug, Eq, PartialEq)]
-pub enum SfdpError {
-    InvalidMemoryDensity,
-    ReadError,
-    InvalidSignature,
-    NoValidParameterHeaderFound,
-    ParametersTooShort,
-    UnsupportedHeaderMajorRev,
-    UnsupportedParamsMajorRev,
-    ParametersTooLong,
-}
-
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 pub struct MemoryDensity(u32);
 impl MemoryDensity {
-    pub const fn in_bytes(&self) -> Result<u32, SfdpError> {
+    pub const fn in_bytes(&self) -> Result<u32, ErrorCode> {
         if (self.0 & 0x8000_0000) == 0 {
             return Ok((self.0 + 1) / 8);
         }
         // -3 to convert bits to bytes
         let power = (self.0 & !0x8000_0000) - 3;
         if power > 31 {
-            return Err(SfdpError::InvalidMemoryDensity);
+            return Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY);
         }
         Ok(1 << power)
     }
@@ -1361,7 +1352,10 @@ mod density_tests {
     fn too_big() {
         let density: MemoryDensity =
             MemoryDensity::read_from_bytes(&[0x24, 0x00, 0x00, 0x80]).unwrap();
-        assert_eq!(density.in_bytes(), Err(SfdpError::InvalidMemoryDensity));
+        assert_eq!(
+            density.in_bytes(),
+            Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY)
+        );
     }
 }
 
@@ -1455,71 +1449,64 @@ impl<R: RandomRead> SfdpReader<R> {
         SfdpReader { reader }
     }
 
-    pub fn header(&mut self) -> Result<SfdpHeader, SfdpError> {
+    pub fn header(&mut self) -> Result<SfdpHeader, ErrorCode> {
         let mut header = SfdpHeader::new_zeroed();
-        self.reader
-            .read(0, header.as_mut_bytes())
-            .map_err(|_e| SfdpError::ReadError)?;
-        // TODO: Find a way to raise the original read error
+        self.reader.read(0, header.as_mut_bytes())?;
         Ok(header)
     }
 
-    pub fn parameter_header(&mut self, index: u8) -> Result<ParameterHeader, SfdpError> {
+    pub fn parameter_header(&mut self, index: u8) -> Result<ParameterHeader, ErrorCode> {
         let mut parameter_header = ParameterHeader::new_zeroed();
-        self.reader
-            .read(
-                size_of::<SfdpHeader>() * (index as usize + 1),
-                parameter_header.as_mut_bytes(),
-            )
-            .map_err(|_e| SfdpError::ReadError)?;
+        self.reader.read(
+            size_of::<SfdpHeader>() * (index as usize + 1),
+            parameter_header.as_mut_bytes(),
+        )?;
         Ok(parameter_header)
     }
 
-    pub fn basic_flash_parameters(&mut self) -> Result<BasicFlashParameters, SfdpError> {
+    pub fn basic_flash_parameters(&mut self) -> Result<BasicFlashParameters, ErrorCode> {
         let sfdp_header = self.header()?;
         if !sfdp_header.sig.is_valid() {
-            return Err(SfdpError::InvalidSignature);
+            return Err(error::FLASH_GENERIC_SFDP_INVALID_SIGNATURE);
         }
         if sfdp_header.major_rev != 1 {
-            return Err(SfdpError::UnsupportedHeaderMajorRev);
+            return Err(error::FLASH_GENERIC_SFDP_UNSUPPORTED_HEADER_MAJOR_REV);
         }
         // TODO: Find the most up to date version we support
         for index in 0..=sfdp_header.num_parameter_header {
             let parameter_header = self.parameter_header(index)?;
             if parameter_header.major_rev != 1 {
-                return Err(SfdpError::UnsupportedParamsMajorRev);
+                return Err(error::FLASH_GENERIC_SFDP_UNSUPPORTED_PARAMS_MAJOR_REV);
             }
             if parameter_header.parameter_id() != ParameterHeader::BASIC_FLASH_PARAMETER_TABLE {
                 continue;
             }
             let bytes_len = (parameter_header.len_in_dwords as usize)
                 .checked_mul(size_of::<u32>())
-                .ok_or(SfdpError::ParametersTooLong)?;
+                .ok_or(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_LONG)?;
             if bytes_len < size_of::<BasicFlashParameterTableJESD216>() {
-                return Err(SfdpError::ParametersTooShort);
+                return Err(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT);
             }
             let mut table_inner = BasicFlashParameterTable::new_zeroed();
-            self.reader
-                .read(
-                    parameter_header.ptr.as_usize(),
-                    table_inner
-                        .as_mut_bytes()
-                        .get_mut(..bytes_len.min(size_of::<BasicFlashParameterTable>()))
-                        .ok_or(SfdpError::ParametersTooLong)?,
-                )
-                .map_err(|_e| SfdpError::ReadError)?;
+            self.reader.read(
+                parameter_header.ptr.as_usize(),
+                &mut table_inner.as_mut_bytes()
+                    [..bytes_len.min(size_of::<BasicFlashParameterTable>())],
+            )?;
 
             return Ok(BasicFlashParameters {
                 header: parameter_header,
                 table: table_inner,
             });
         }
-        Err(SfdpError::NoValidParameterHeaderFound)
+        Err(error::FLASH_GENERIC_SFDP_NO_VALID_PARAMETER_HEADER_FOUND)
     }
 }
 
 #[cfg(test)]
 mod test {
+    use error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT;
+
     use super::*;
 
     #[test]
@@ -1580,7 +1567,7 @@ mod test {
         };
         assert_eq!(
             sfdp_reader.basic_flash_parameters(),
-            Err(SfdpError::ParametersTooShort)
+            Err(FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT)
         );
     }
 
