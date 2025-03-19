@@ -82,3 +82,32 @@ rust_test(
     name = "sfdp_test",
     crate = ":sfdp",
 )
+
+rust_library(
+    name = "flash_spi",
+    srcs = [
+        "flash_spi.rs",
+    ],
+    crate_name = "mutask_flash_spi",
+    proc_macro_deps = [
+        "@crates//:bitfield-struct",
+        "@crates//:zerocopy-derive",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flash",
+        ":sfdp",
+        "@crates//:zerocopy",
+        "@mutask//contrib/io",
+        "@mutask//contrib/spi",
+        "@mutask//types:mutask-types",
+    ],
+)
+
+rust_test(
+    name = "flash_spi_test",
+    crate = ":flash_spi",
+    deps = [
+        "@mutask//contrib/spi:spi_fake",
+    ],
+)
