@@ -21,9 +21,9 @@ use core::mem::offset_of;
 use mutask_io::RandomRead;
 use mutask_types::time::Duration;
 use zerocopy::{FromZeros, IntoBytes};
-use zerocopy_derive::{FromBytes, IntoBytes, KnownLayout};
+use zerocopy_derive::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, KnownLayout, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 #[repr(transparent)]
 pub struct SfdpSignature(pub u32);
 impl SfdpSignature {
@@ -42,7 +42,7 @@ impl Default for SfdpSignature {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, KnownLayout, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 #[repr(transparent)]
 pub struct AccessProtocol(pub u8);
 impl AccessProtocol {
@@ -56,7 +56,7 @@ impl AccessProtocol {
     pub const LEGACY: Self = Self(255);
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, KnownLayout, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 #[repr(C)]
 pub struct SfdpHeader {
     pub sig: SfdpSignature,
@@ -66,7 +66,7 @@ pub struct SfdpHeader {
     pub access_protocol: AccessProtocol,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(transparent)]
 pub struct U24([u8; 3]);
 impl U24 {
@@ -92,7 +92,7 @@ impl core::fmt::Display for U24 {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, KnownLayout, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 #[repr(C)]
 pub struct ParameterHeader {
     pub parameter_id_lsb: u8,
@@ -174,7 +174,7 @@ impl AddressBytes {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord1 {
     #[bits(2)]
     pub legacy_erase_sizes: LegacyEraseSizes,
@@ -211,7 +211,7 @@ pub struct BasicFlashWord1 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord3 {
     #[bits(5)]
     pub fast_read_1s_4s_4s_wait_states: u8,
@@ -231,7 +231,7 @@ pub struct BasicFlashWord3 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord4 {
     #[bits(5)]
     pub fast_read_1s_1s_2s_wait_states: u8,
@@ -251,7 +251,7 @@ pub struct BasicFlashWord4 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord5 {
     pub fast_read_2x_2s_2s_supported: bool,
 
@@ -265,7 +265,7 @@ pub struct BasicFlashWord5 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord6 {
     #[bits(16)]
     __: u16,
@@ -280,7 +280,7 @@ pub struct BasicFlashWord6 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord7 {
     #[bits(16)]
     __: u16,
@@ -295,7 +295,7 @@ pub struct BasicFlashWord7 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord8 {
     #[bits(8)]
     pub erase_type_1_size: PowerOf2,
@@ -309,7 +309,7 @@ pub struct BasicFlashWord8 {
 }
 
 #[bitfield(u8)]
-#[derive(Eq, PartialEq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct PowerOf2 {
     pub n: u8,
 }
@@ -320,7 +320,7 @@ impl PowerOf2 {
 }
 
 #[bitfield(u8)]
-#[derive(Eq, PartialEq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct SmallPowerOf2 {
     #[bits(4)]
     pub n: u8,
@@ -334,7 +334,7 @@ impl SmallPowerOf2 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord9 {
     #[bits(8)]
     pub erase_type_3_size: PowerOf2,
@@ -348,7 +348,7 @@ pub struct BasicFlashWord9 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord10 {
     #[bits(4)]
     pub multiplier_max_erase_time: u8,
@@ -364,7 +364,7 @@ pub struct BasicFlashWord10 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct EraseTime {
     #[bits(5)]
     pub count: u8,
@@ -428,7 +428,7 @@ impl From<EraseTimeUnit> for Duration {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord11 {
     #[bits(4)]
     pub multiplier_max_page_program: u8,
@@ -452,7 +452,7 @@ pub struct BasicFlashWord11 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct PageProgramTime {
     #[bits(5)]
     pub count: u8,
@@ -500,7 +500,7 @@ impl From<PageProgramTimeUnit> for Duration {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct ByteProgramTime {
     #[bits(4)]
     pub count: u8,
@@ -546,7 +546,7 @@ impl From<ByteProgramTimeUnit> for Duration {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct ChipEraseTime {
     #[bits(4)]
     pub count: u8,
@@ -598,7 +598,7 @@ impl From<ChipEraseTimeUnit> for Duration {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord12 {
     #[bits(4)]
     pub prohibited_ops_during_program_suspend: ProhibitedOpsDuringProgramSuspend,
@@ -624,7 +624,7 @@ pub struct BasicFlashWord12 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct ProhibitedOpsDuringProgramSuspend {
     pub erase_nesting_permitted: bool,
     pub program_nesting_permitted: bool,
@@ -635,7 +635,7 @@ pub struct ProhibitedOpsDuringProgramSuspend {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct ProhibitedOpsDuringEraseSuspend {
     pub erase_nesting_permitted: bool,
     pub program_nesting_permitted: bool,
@@ -646,7 +646,7 @@ pub struct ProhibitedOpsDuringEraseSuspend {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Interval64us {
     #[bits(4)]
     pub counts_64ms: u8,
@@ -662,7 +662,7 @@ impl From<Interval64us> for Duration {
 
 /// This duration type is used in several places
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct DurationEnumA {
     #[bits(5)]
     pub count: u8,
@@ -709,7 +709,7 @@ impl From<DurationEnumAUnit> for Duration {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord13 {
     pub program_resume_instr: u8,
 
@@ -721,7 +721,7 @@ pub struct BasicFlashWord13 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord14 {
     #[bits(2)]
     __: u8,
@@ -750,7 +750,7 @@ struct StatusRegisterPollingDeviceBusy {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord15 {
     #[bits(4)]
     pub mode_disable_sequence_4s_4s_4s: ModeDisableSequence4S4S4S,
@@ -775,7 +775,7 @@ pub struct BasicFlashWord15 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 struct ModeDisableSequence4S4S4S {
     pub issue_ff_instr: bool,
     pub issue_f5_instr: bool,
@@ -786,7 +786,7 @@ struct ModeDisableSequence4S4S4S {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 struct ModeEnableSequence4S4S4S {
     pub set_qe: bool,
     pub issue_38_instr: bool,
@@ -798,7 +798,7 @@ struct ModeEnableSequence4S4S4S {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 struct ModeExitMethod044 {
     pub mod_bits_00: bool,
     pub input_io1: bool,
@@ -810,7 +810,7 @@ struct ModeExitMethod044 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 struct ModeEntryMethod044 {
     pub mod_bits_a5: bool,
     pub instr_85: bool,
@@ -850,7 +850,7 @@ impl QuadEnableRequirements {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord16 {
     #[bits(7)]
     pub volatile_non_register_write_enable_instr: VolatileNonRegisterWriteEnableInstr,
@@ -868,7 +868,7 @@ pub struct BasicFlashWord16 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct VolatileNonRegisterWriteEnableInstr {
     pub non_volatile_reg1_last_written_we06: bool,
     pub volatile_reg1_last_written_we06: bool,
@@ -880,7 +880,7 @@ pub struct VolatileNonRegisterWriteEnableInstr {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct SoftResetRescureSeqSupport {
     pub drive0_f8_clk: bool,
     pub drive0_f10_clk: bool,
@@ -893,7 +893,7 @@ pub struct SoftResetRescureSeqSupport {
 }
 
 #[bitfield(u16)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Exit4BAddressing {
     pub instr_e9: bool,
     pub instr_06_then_e9: bool,
@@ -907,7 +907,7 @@ pub struct Exit4BAddressing {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Enter4BAddressing {
     pub intr_b7: bool,
     pub instr_06_then_b7: bool,
@@ -920,7 +920,7 @@ pub struct Enter4BAddressing {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord17 {
     #[bits(5)]
     pub fast_read_wait_states_1s_8s_8s: u8,
@@ -940,7 +940,7 @@ pub struct BasicFlashWord17 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord18 {
     #[bits(18)]
     __: u32,
@@ -967,7 +967,7 @@ pub struct BasicFlashWord18 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct OuputDriverStr {
     pub type0_supported: bool,
     pub type1_supported: bool,
@@ -1044,7 +1044,7 @@ impl ByteOrder8D8D8D {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord19 {
     #[bits(4)]
     pub mode_8s_8s_8s_disable_sequences: Mode8s8s8sDisableSequences,
@@ -1068,7 +1068,7 @@ pub struct BasicFlashWord19 {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Mode8s8s8sDisableSequences {
     pub instr_06_then_ff: bool,
     #[bits(2)]
@@ -1079,7 +1079,7 @@ pub struct Mode8s8s8sDisableSequences {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Mode8s8s8sEnableSequences {
     __: bool,
     pub instr_06_then_e8: bool,
@@ -1089,7 +1089,7 @@ pub struct Mode8s8s8sEnableSequences {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Mode088ExitMethod {
     pub mode_bits: bool,
     pub ff_on_dq: bool,
@@ -1098,7 +1098,7 @@ pub struct Mode088ExitMethod {
 }
 
 #[bitfield(u8)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Mode088EntryMethod {
     pub read_conf_reg: bool,
     #[bits(7)]
@@ -1135,7 +1135,7 @@ impl OctalEnableReqs {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord20 {
     #[bits(4)]
     pub max_speed_4s_4s_4s_no_data_strobe: MaxSpeed,
@@ -1257,7 +1257,7 @@ impl MaxSpeed4s4s4sWithDataStrobe {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord21 {
     pub support_1s_1d_1d_fast_read: bool,
 
@@ -1272,7 +1272,7 @@ pub struct BasicFlashWord21 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord22 {
     #[bits(5)]
     pub fast_read_1s_1d_1d_wait_states: u8,
@@ -1292,7 +1292,7 @@ pub struct BasicFlashWord22 {
 }
 
 #[bitfield(u32)]
-#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct BasicFlashWord23 {
     #[bits(5)]
     pub fast_read_1s_4d_4d_wait_states: u8,
@@ -1323,7 +1323,7 @@ pub enum SfdpError {
     ParametersTooLong,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, KnownLayout, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 pub struct MemoryDensity(u32);
 impl MemoryDensity {
     pub const fn in_bytes(&self) -> Result<u32, SfdpError> {
@@ -1365,7 +1365,7 @@ mod density_tests {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 struct BasicFlashParameterTable {
     pub table_jesd216: BasicFlashParameterTableJESD216,
@@ -1374,7 +1374,7 @@ struct BasicFlashParameterTable {
     table_jesd216f: BasicFlashParameterTableJESD216F,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216 {
     word1: BasicFlashWord1,
@@ -1388,7 +1388,7 @@ pub struct BasicFlashParameterTableJESD216 {
     word9: BasicFlashWord9,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216A {
     word10: BasicFlashWord10,
@@ -1400,7 +1400,7 @@ pub struct BasicFlashParameterTableJESD216A {
     word16: BasicFlashWord16,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216C {
     word17: BasicFlashWord17,
@@ -1409,7 +1409,7 @@ pub struct BasicFlashParameterTableJESD216C {
     word20: BasicFlashWord20,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216F {
     word21: BasicFlashWord21,
