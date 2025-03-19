@@ -14,12 +14,13 @@
 
 #![no_std]
 
-pub trait SpiHost {
-    type Error;
+use mutask_types::error::ErrorCode;
 
+pub trait SpiHost {
     /// Drives chip-select low, clocks the SPI bus for `(req.len() +
     /// resp_len()) * 8` cycles, then drives chip-select high. The data in `req`
     /// will be transmitted followed by zeroes. The first `req.len()` bytes of
-    /// received data will be ignored, and then rest of the received data will be written to `resp`.
-    fn transfer_req_resp(&mut self, req: &[u8], resp: &mut [u8]) -> Result<(), Self::Error>;
+    /// received data will be ignored, and then rest of the received data will
+    /// be written to `resp`.
+    fn transfer_req_resp(&mut self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode>;
 }

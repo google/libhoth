@@ -22,10 +22,11 @@ rust_library(
     crate_name = "mutask_spi",
     visibility = ["//visibility:public"],
     deps = [
+        "@mutask//types:mutask-types",
     ],
 )
 
-rust_test(
+rust_library(
     name = "spi_fake",
     srcs = [
         "spi_fake.rs",
@@ -34,6 +35,7 @@ rust_test(
     visibility = ["//visibility:public"],
     deps = [
         ":spi",
+        "@mutask//types:mutask-types",
     ],
 )
 
