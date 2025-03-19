@@ -14,6 +14,10 @@
 
 use mutask_spi::SpiHost;
 use mutask_types::error::ErrorCode;
+use std::cell::Ref;
+use std::cell::RefCell;
+use std::ops::Deref;
+use std::rc::Rc;
 use std::{borrow::Cow, iter};
 
 #[derive(Debug, Eq, PartialEq)]
@@ -32,15 +36,16 @@ pub enum Response<'a, TError> {
     Error(TError),
 }
 
+#[derive(Clone)]
 pub struct FakeSpiHost<'a> {
-    pub log: Vec<FakeSpiTransfer>,
-    response_programs: Vec<ResponseProgram<'a, ErrorCode>>,
+    log: Rc<RefCell<Vec<FakeSpiTransfer>>>,
+    response_programs: Rc<RefCell<Vec<ResponseProgram<'a, ErrorCode>>>>,
 }
 impl<'a> FakeSpiHost<'a> {
     pub fn new() -> Self {
         Self {
-            log: vec![],
-            response_programs: vec![],
+            log: Rc::new(RefCell::new(vec![])),
+            response_programs: Rc::new(RefCell::new(vec![])),
         }
     }
 
@@ -48,7 +53,7 @@ impl<'a> FakeSpiHost<'a> {
     /// matches `prefix`, then `response` will be received after `prefix.len()`
     /// zeroes.
     pub fn preprogram_data_response(&mut self, prefix: Cow<'a, [u8]>, response: Cow<'a, [u8]>) {
-        self.response_programs.push(ResponseProgram {
+        self.response_programs.borrow_mut().push(ResponseProgram {
             prefix,
             response: Response::Data(response),
         })
@@ -56,10 +61,13 @@ impl<'a> FakeSpiHost<'a> {
     /// Adds a programmed error response to the fake device. If the SPI request
     /// matches `prefix`, then the supplied error will be returned.
     pub fn preprogram_error_response(&mut self, prefix: Cow<'a, [u8]>, err: ErrorCode) {
-        self.response_programs.push(ResponseProgram {
+        self.response_programs.borrow_mut().push(ResponseProgram {
             prefix,
             response: Response::Error(err),
         })
+    }
+    pub fn log(&self) -> impl Deref<Target = [FakeSpiTransfer]> + use<'_> {
+        Ref::map(self.log.borrow(), |log| log.as_slice())
     }
 }
 impl Default for FakeSpiHost<'_> {
@@ -69,14 +77,14 @@ impl Default for FakeSpiHost<'_> {
 }
 impl SpiHost for FakeSpiHost<'_> {
     fn transfer_req_resp(&mut self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode> {
-        let Some(response_index) = self
-            .response_programs
+        let mut response_programs = self.response_programs.borrow_mut();
+        let Some(response_index) = response_programs
             .iter()
             .position(|resp| req.starts_with(&resp.prefix))
         else {
             panic!("Unexpected SPI transaction: {:x?}", req)
         };
-        let program = self.response_programs.remove(response_index);
+        let program = response_programs.remove(response_index);
         match program.response {
             Response::Data(data) => {
                 let skipped_resp_bytes = req.len() - program.prefix.len();
@@ -90,7 +98,7 @@ impl SpiHost for FakeSpiHost<'_> {
 
                 let mut rx = vec![0; program.prefix.len()];
                 rx.extend_from_slice(&data);
-                self.log.push(FakeSpiTransfer { tx, rx });
+                self.log.borrow_mut().push(FakeSpiTransfer { tx, rx });
                 Ok(())
             }
             Response::Error(err) => Err(err),
@@ -136,8 +144,8 @@ mod test {
         assert_eq!("adiós".as_bytes(), &resp);
 
         assert_eq!(
-            spi.log,
-            vec![
+            *spi.log(),
+            [
                 FakeSpiTransfer {
                     tx: b"hi\0\0\0\0\0\0\0".into(),
                     rx: b"\0\0goodbye".into(),
@@ -147,23 +155,25 @@ mod test {
                     rx: "\0\0\0\0adiós".as_bytes().into(),
                 }
             ]
-        )
+        );
     }
 
     #[test]
     fn test_matching_expectations_nonexact_req_len() {
         let mut spi = FakeSpiHost::new();
+        let spi_clone = spi.clone();
         let mut resp = [0x55; 6];
         spi.preprogram_data_response(b"hi".into(), "goodbye".as_bytes().into());
         spi.transfer_req_resp(b"hi!", &mut resp).unwrap();
         assert_eq!(b"oodbye", &resp);
         assert_eq!(
-            spi.log,
+            *spi.log(),
             vec![FakeSpiTransfer {
                 tx: b"hi!\0\0\0\0\0\0".into(),
                 rx: b"\0\0goodbye".into(),
             }]
-        )
+        );
+        assert_eq!(*spi.log(), *spi_clone.log());
     }
 
     #[test]
