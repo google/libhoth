@@ -1332,7 +1332,7 @@ impl MemoryDensity {
         let shift = byte_len.trailing_zeros();
         Ok(Self(0x8000_0000 | (shift + 3)))
     }
-    pub const fn in_bytes(&self) -> Result<u32, ErrorCode> {
+    pub const fn byte_len(&self) -> Result<u32, ErrorCode> {
         if (self.0 & 0x8000_0000) == 0 {
             return Ok((self.0 + 1) / 8);
         }
@@ -1355,7 +1355,7 @@ mod density_tests {
     fn small() {
         let density: MemoryDensity =
             MemoryDensity::read_from_bytes(&[0xFF, 0xFF, 0xFF, 0x00]).unwrap();
-        assert_eq!(density.in_bytes().unwrap(), 16 * 1024 * 1024 / 8);
+        assert_eq!(density.byte_len().unwrap(), 16 * 1024 * 1024 / 8);
         assert_eq!(
             MemoryDensity::from_byte_len(2 * 1024 * 1024)
                 .unwrap()
@@ -1367,7 +1367,7 @@ mod density_tests {
     fn big() {
         let density: MemoryDensity =
             MemoryDensity::read_from_bytes(&[0x21, 0x00, 0x00, 0x80]).unwrap();
-        assert_eq!(density.in_bytes().unwrap(), 1024 * 1024 * 1024);
+        assert_eq!(density.byte_len().unwrap(), 1024 * 1024 * 1024);
         assert_eq!(
             MemoryDensity::from_byte_len(1024 * 1024 * 1024)
                 .unwrap()
@@ -1380,7 +1380,7 @@ mod density_tests {
         let density: MemoryDensity =
             MemoryDensity::read_from_bytes(&[0x24, 0x00, 0x00, 0x80]).unwrap();
         assert_eq!(
-            density.in_bytes(),
+            density.byte_len(),
             Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY)
         );
     }
@@ -2113,7 +2113,7 @@ mod test {
                 basic_flash
                     .table_jesd216()
                     .memory_density
-                    .in_bytes()
+                    .byte_len()
                     .unwrap(),
                 td.expected_mem_density
             );
