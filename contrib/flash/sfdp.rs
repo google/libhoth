@@ -1455,7 +1455,7 @@ impl<R: RandomRead> SfdpReader<R> {
         SfdpReader { reader }
     }
 
-    pub fn header(&self) -> Result<SfdpHeader, SfdpError> {
+    pub fn header(&mut self) -> Result<SfdpHeader, SfdpError> {
         let mut header = SfdpHeader::new_zeroed();
         self.reader
             .read(0, header.as_mut_bytes())
@@ -1464,7 +1464,7 @@ impl<R: RandomRead> SfdpReader<R> {
         Ok(header)
     }
 
-    pub fn parameter_header(&self, index: u8) -> Result<ParameterHeader, SfdpError> {
+    pub fn parameter_header(&mut self, index: u8) -> Result<ParameterHeader, SfdpError> {
         let mut parameter_header = ParameterHeader::new_zeroed();
         self.reader
             .read(
@@ -1475,7 +1475,7 @@ impl<R: RandomRead> SfdpReader<R> {
         Ok(parameter_header)
     }
 
-    pub fn basic_flash_parameters(&self) -> Result<BasicFlashParameters, SfdpError> {
+    pub fn basic_flash_parameters(&mut self) -> Result<BasicFlashParameters, SfdpError> {
         let sfdp_header = self.header()?;
         if !sfdp_header.sig.is_valid() {
             return Err(SfdpError::InvalidSignature);
@@ -1545,7 +1545,7 @@ mod test {
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         ];
-        let sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
+        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
             reader: sfdp_bytes_params_too_long,
         };
         let params = sfdp_reader.basic_flash_parameters().unwrap();
@@ -1575,7 +1575,7 @@ mod test {
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         ];
-        let sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
+        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
             reader: sfdp_bytes_params_too_short,
         };
         assert_eq!(
@@ -1608,7 +1608,7 @@ mod test {
             0xff, 0xff, 0xff, 0xff,
         ];
 
-        let sfdp_reader: SfdpReader<&[u8]> = SfdpReader { reader: sfdp_bytes };
+        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader { reader: sfdp_bytes };
 
         let sfdp_header = sfdp_reader.header().unwrap();
         assert!(sfdp_header.sig.is_valid());
@@ -2043,7 +2043,7 @@ mod test {
     fn test_all_samples() {
         for td in TEST_SAMPLES {
             println!("Sample name: {}", td.name);
-            let sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
+            let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
                 reader: td.sfdp_bytes,
             };
             let basic_flash: BasicFlashParameters = sfdp_reader.basic_flash_parameters().unwrap();

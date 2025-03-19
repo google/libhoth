@@ -12,16 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#![no_std]
+
 /// Trait for random access read
 pub trait RandomRead {
     type Error;
 
-    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error>;
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error>;
 }
 
 impl RandomRead for &[u8] {
     type Error = ();
-    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
         if buf.len() + start_addr > self.len() {
             return Err(());
         }
@@ -36,7 +38,7 @@ mod test {
 
     #[test]
     fn should_read() {
-        let src: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let mut src: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
         let mut dst: [u8; 3] = [0; 3];
         assert!(src.read(6, &mut dst).is_ok());
         assert_eq!(&dst, &[7, 8, 9])
@@ -44,7 +46,7 @@ mod test {
 
     #[test]
     fn should_fail() {
-        let src: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let mut src: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
         let mut dst: [u8; 3] = [0; 3];
         assert!(src.read(7, &mut dst).is_err());
     }
