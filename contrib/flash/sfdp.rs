@@ -1361,54 +1361,54 @@ mod density_tests {
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
-struct BasicFlashParameterTable {
+pub struct BasicFlashParameterTable {
     pub table_jesd216: BasicFlashParameterTableJESD216,
-    table_jesd216a: BasicFlashParameterTableJESD216A,
-    table_jesd216c: BasicFlashParameterTableJESD216C,
-    table_jesd216f: BasicFlashParameterTableJESD216F,
+    pub table_jesd216a: BasicFlashParameterTableJESD216A,
+    pub table_jesd216c: BasicFlashParameterTableJESD216C,
+    pub table_jesd216f: BasicFlashParameterTableJESD216F,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216 {
-    word1: BasicFlashWord1,
-    memory_density: MemoryDensity,
-    word3: BasicFlashWord3,
-    word4: BasicFlashWord4,
-    word5: BasicFlashWord5,
-    word6: BasicFlashWord6,
-    word7: BasicFlashWord7,
-    word8: BasicFlashWord8,
-    word9: BasicFlashWord9,
+    pub word1: BasicFlashWord1,
+    pub memory_density: MemoryDensity,
+    pub word3: BasicFlashWord3,
+    pub word4: BasicFlashWord4,
+    pub word5: BasicFlashWord5,
+    pub word6: BasicFlashWord6,
+    pub word7: BasicFlashWord7,
+    pub word8: BasicFlashWord8,
+    pub word9: BasicFlashWord9,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216A {
-    word10: BasicFlashWord10,
-    word11: BasicFlashWord11,
-    word12: BasicFlashWord12,
-    word13: BasicFlashWord13,
-    word14: BasicFlashWord14,
-    word15: BasicFlashWord15,
-    word16: BasicFlashWord16,
+    pub word10: BasicFlashWord10,
+    pub word11: BasicFlashWord11,
+    pub word12: BasicFlashWord12,
+    pub word13: BasicFlashWord13,
+    pub word14: BasicFlashWord14,
+    pub word15: BasicFlashWord15,
+    pub word16: BasicFlashWord16,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216C {
-    word17: BasicFlashWord17,
-    word18: BasicFlashWord18,
-    word19: BasicFlashWord19,
-    word20: BasicFlashWord20,
+    pub word17: BasicFlashWord17,
+    pub word18: BasicFlashWord18,
+    pub word19: BasicFlashWord19,
+    pub word20: BasicFlashWord20,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216F {
-    word21: BasicFlashWord21,
-    word22: BasicFlashWord22,
-    word23: BasicFlashWord23,
+    pub word21: BasicFlashWord21,
+    pub word22: BasicFlashWord22,
+    pub word23: BasicFlashWord23,
 }
 
 macro_rules! field_opt_getter {
