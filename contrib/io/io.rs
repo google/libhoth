@@ -14,18 +14,17 @@
 
 #![no_std]
 
+use mutask_types::error::{self, ErrorCode};
+
 /// Trait for random access read
 pub trait RandomRead {
-    type Error;
-
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error>;
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
 }
 
 impl RandomRead for &[u8] {
-    type Error = ();
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         if buf.len() + start_addr > self.len() {
-            return Err(());
+            return Err(error::IO_GENERIC_READ_OUT_OF_BOUNDS);
         }
         buf.copy_from_slice(&self[start_addr..][..buf.len()]);
         Ok(())

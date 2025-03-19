@@ -122,6 +122,9 @@ pub const KERN_FAULT_IRQ_COMPLETE_CALLED_NO_TASK_INDEX: ErrorCode =
     ErrorCode::new_const(0x78b8_0010);
 pub const KERN_FAULT_BAD_CONFIG_IRQ_INDEX: ErrorCode = ErrorCode::new_const(0x78b8_0011);
 
+pub const IO_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x89c7);
+pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
+
 pub const FLASH_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x3326);
 pub const FLASH_GENERIC_BUSY: ErrorCode = FLASH_GENERIC.sub_error(0);
 pub const FLASH_GENERIC_ERASE_INVALID_ADDR: ErrorCode = FLASH_GENERIC.sub_error(1);
