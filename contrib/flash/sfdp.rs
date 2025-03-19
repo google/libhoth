@@ -1317,6 +1317,21 @@ pub struct BasicFlashWord23 {
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 pub struct MemoryDensity(u32);
 impl MemoryDensity {
+    pub const fn from_byte_len(byte_len: u32) -> Result<Self, ErrorCode> {
+        if byte_len == 0 {
+            return Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY);
+        }
+        if let Some(bit_len) = byte_len.checked_mul(8) {
+            if bit_len <= 0x8000_0000 {
+                return Ok(Self(bit_len - 1));
+            }
+        };
+        if !byte_len.is_power_of_two() {
+            return Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY);
+        }
+        let shift = byte_len.trailing_zeros();
+        Ok(Self(0x8000_0000 | (shift + 3)))
+    }
     pub const fn in_bytes(&self) -> Result<u32, ErrorCode> {
         if (self.0 & 0x8000_0000) == 0 {
             return Ok((self.0 + 1) / 8);
@@ -1341,12 +1356,24 @@ mod density_tests {
         let density: MemoryDensity =
             MemoryDensity::read_from_bytes(&[0xFF, 0xFF, 0xFF, 0x00]).unwrap();
         assert_eq!(density.in_bytes().unwrap(), 16 * 1024 * 1024 / 8);
+        assert_eq!(
+            MemoryDensity::from_byte_len(2 * 1024 * 1024)
+                .unwrap()
+                .as_bytes(),
+            &[0xFF, 0xFF, 0xFF, 0x00]
+        );
     }
     #[test]
     fn big() {
         let density: MemoryDensity =
             MemoryDensity::read_from_bytes(&[0x21, 0x00, 0x00, 0x80]).unwrap();
         assert_eq!(density.in_bytes().unwrap(), 1024 * 1024 * 1024);
+        assert_eq!(
+            MemoryDensity::from_byte_len(1024 * 1024 * 1024)
+                .unwrap()
+                .as_bytes(),
+            &[0x21, 0x00, 0x00, 0x80]
+        );
     }
     #[test]
     fn too_big() {
@@ -1354,6 +1381,54 @@ mod density_tests {
             MemoryDensity::read_from_bytes(&[0x24, 0x00, 0x00, 0x80]).unwrap();
         assert_eq!(
             density.in_bytes(),
+            Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY)
+        );
+    }
+
+    #[test]
+    fn from_byte_len() {
+        assert_eq!(
+            MemoryDensity::from_byte_len(0),
+            Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY)
+        );
+        assert_eq!(MemoryDensity::from_byte_len(1), Ok(MemoryDensity(0x7)));
+        assert_eq!(MemoryDensity::from_byte_len(2), Ok(MemoryDensity(0xf)));
+        assert_eq!(MemoryDensity::from_byte_len(3), Ok(MemoryDensity(0x17)));
+        assert_eq!(MemoryDensity::from_byte_len(4), Ok(MemoryDensity(0x1f)));
+        assert_eq!(
+            MemoryDensity::from_byte_len(1024),
+            Ok(MemoryDensity(0x1fff))
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(1025),
+            Ok(MemoryDensity(0x2007))
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(1024 * 1024),
+            Ok(MemoryDensity(0x7f_ffff))
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(256 * 1024 * 1024),
+            Ok(MemoryDensity(0x7fff_ffff))
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(256 * 1024 * 1024 + 1),
+            Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY)
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(512 * 1024 * 1024),
+            Ok(MemoryDensity(0x8000_0020))
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(1024 * 1024 * 1024),
+            Ok(MemoryDensity(0x8000_0021))
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(2048 * 1024 * 1024),
+            Ok(MemoryDensity(0x8000_0022))
+        );
+        assert_eq!(
+            MemoryDensity::from_byte_len(u32::MAX),
             Err(error::FLASH_GENERIC_SFDP_INVALID_MEMORY_DENSITY)
         );
     }
