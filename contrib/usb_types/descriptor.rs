@@ -168,6 +168,7 @@ impl ConfigDescriptor {
 }
 
 pub struct InterfaceDescriptor {
+    pub name: StringHandle,
     pub alternate_setting: u8,
     pub interface_class: u8,
     pub interface_sub_class: u8,
@@ -210,8 +211,8 @@ impl InterfaceDescriptor {
         buf[5] = self.interface_class;
         buf[6] = self.interface_sub_class;
         buf[7] = self.interface_protocol;
-        // iInterface
-        buf[8] = 0;
+        // iInterface: Index of string descriptor describing this interface
+        buf[8] = self.name.0;
         let mut offset = 9;
 
         let mut i = 0;
@@ -516,12 +517,15 @@ mod tests {
 
     use super::*;
 
+    const INTERFACE_NAME_HANDLE: StringHandle = StringHandle(5);
+
     const CONFIG_DESC: ConfigDescriptor = ConfigDescriptor {
         configuration_value: 1,
         max_power: 250,
         self_powered: false,
         remote_wakeup: false,
         interfaces: &[InterfaceDescriptor {
+            name: INTERFACE_NAME_HANDLE,
             alternate_setting: 0,
             interface_class: 0xff,
             interface_sub_class: 0xff,
@@ -553,7 +557,7 @@ mod tests {
             &CONFIG_DESC_RAW,
             &[
                 0x09, 0x02, 0x20, 0x00, 0x01, 0x01, 0x00, 0x80, 0xfa, 0x09, 0x04, 0x00, 0x00, 0x02,
-                0xff, 0xff, 0xff, 0x00, 0x07, 0x05, 0x81, 0x02, 0x40, 0x00, 0x00, 0x07, 0x05, 0x02,
+                0xff, 0xff, 0xff, 0x05, 0x07, 0x05, 0x81, 0x02, 0x40, 0x00, 0x00, 0x07, 0x05, 0x02,
                 0x02, 0x40, 0x00, 0x00
             ]
         )
@@ -567,6 +571,7 @@ mod tests {
             self_powered: false,
             remote_wakeup: false,
             interfaces: &[InterfaceDescriptor {
+                name: INTERFACE_NAME_HANDLE,
                 alternate_setting: 0,
                 interface_class: 0xfe,
                 interface_sub_class: 0x01,
@@ -588,7 +593,7 @@ mod tests {
             &CONFIG_DESC_BYTES,
             &[
                 0x09, 0x02, 0x1b, 0x00, 0x01, 0x01, 0x00, 0x80, 0xfa, 0x09, 0x04, 0x00, 0x00, 0x00,
-                0xfe, 0x01, 0x02, 0x00, 0x09, 0x21, 0x0d, 0x40, 0x1f, 0x00, 0x08, 0x00, 0x01
+                0xfe, 0x01, 0x02, 0x05, 0x09, 0x21, 0x0d, 0x40, 0x1f, 0x00, 0x08, 0x00, 0x01
             ]
         )
     }
