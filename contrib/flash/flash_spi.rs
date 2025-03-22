@@ -19,7 +19,7 @@ use core::cmp::min;
 use zerocopy::{FromZeros, IntoBytes};
 use zerocopy_derive::{FromBytes, Immutable, IntoBytes};
 
-use mutask_flash::Flash;
+use mutask_flash::{Flash, FlashPageSize};
 use mutask_io::RandomRead;
 use mutask_sfdp::SfdpReader;
 use mutask_spi::SpiHost;
@@ -112,8 +112,14 @@ impl<S: SpiHost> SpiFlash<S> {
     }
 }
 
-impl<S: SpiHost> Flash for SpiFlash<S> {
+impl<S: SpiHost> FlashPageSize for SpiFlash<S> {
     const PAGE_SIZE: usize = 4096;
+}
+
+impl<S: SpiHost> Flash for SpiFlash<S> {
+    fn page_size(&self) -> usize {
+        Self::PAGE_SIZE
+    }
 
     fn read(
         &mut self,

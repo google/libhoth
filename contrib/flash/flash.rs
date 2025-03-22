@@ -19,10 +19,16 @@ use mutask_flash_driver::FlashDriver;
 use mutask_types::{error::ErrorCode, Blocking};
 
 pub trait Flash {
-    const PAGE_SIZE: usize;
+    fn page_size(&self) -> usize;
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
     fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
     fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
+}
+
+/// A trait that can be used to constrain the page-size of the flash. If you
+/// just need to read the page size at runtime, use Flash::page_size() instead.
+pub trait FlashPageSize {
+    const PAGE_SIZE: usize;
 }
 
 pub struct BlockingFlash<TDriver: FlashDriver, TBlocking: Blocking> {
@@ -30,9 +36,16 @@ pub struct BlockingFlash<TDriver: FlashDriver, TBlocking: Blocking> {
     pub blocking: TBlocking,
 }
 
-impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver, TBlocking> {
+impl<TDriver: FlashDriver, TBlocking: Blocking> FlashPageSize
+    for BlockingFlash<TDriver, TBlocking>
+{
     const PAGE_SIZE: usize = TDriver::PAGE_SIZE;
+}
 
+impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver, TBlocking> {
+    fn page_size(&self) -> usize {
+        TDriver::PAGE_SIZE
+    }
     fn read(&mut self, start_addr: usize, mut buf: &mut [u8]) -> Result<(), ErrorCode> {
         let mut addr = start_addr;
         let align_skip_len = addr & (TDriver::READ_ALIGNMENT - 1);
