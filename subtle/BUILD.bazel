@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 rust_library(
     name = "mutask-subtle",
@@ -23,4 +23,9 @@ rust_library(
     deps = [
         "@crates//:zerocopy",
     ],
+)
+
+rust_test(
+    name = "mutask-subtle-test",
+    crate = ":mutask-subtle",
 )

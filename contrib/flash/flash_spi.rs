@@ -16,6 +16,7 @@
 
 use bitfield_struct::bitfield;
 use core::cmp::min;
+use mutask_subtle::PowerOf2Usize;
 use zerocopy::{FromZeros, IntoBytes};
 use zerocopy_derive::{FromBytes, Immutable, IntoBytes};
 
@@ -117,8 +118,8 @@ impl<S: SpiHost> FlashPageSize for SpiFlash<S> {
 }
 
 impl<S: SpiHost> Flash for SpiFlash<S> {
-    fn page_size(&self) -> usize {
-        Self::PAGE_SIZE
+    fn page_size(&self) -> PowerOf2Usize {
+        const { PowerOf2Usize::new(Self::PAGE_SIZE).unwrap() }
     }
 
     fn read(

@@ -17,7 +17,10 @@
 use core::mem::{self, MaybeUninit};
 use core::slice;
 
+mod power_of_2;
 pub mod raw_slice;
+
+pub use power_of_2::PowerOf2Usize;
 
 /// Replace with `MaybeUninit::slice_assume_init_ref` once that is stabilized.`
 ///

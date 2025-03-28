@@ -16,10 +16,15 @@
 
 use core::cmp::min;
 use mutask_flash_driver::FlashDriver;
+use mutask_subtle::PowerOf2Usize;
 use mutask_types::{error::ErrorCode, Blocking};
 
 pub trait Flash {
-    fn page_size(&self) -> usize;
+    /// The size (and alignment) of erase operations.
+    // By returning a non-zero type, we can prevent divide-by-zero
+    // panic-handling code from being generated at the call-site.
+    fn page_size(&self) -> PowerOf2Usize;
+
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
     fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
     fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
@@ -43,8 +48,8 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> FlashPageSize
 }
 
 impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver, TBlocking> {
-    fn page_size(&self) -> usize {
-        TDriver::PAGE_SIZE
+    fn page_size(&self) -> PowerOf2Usize {
+        const { PowerOf2Usize::new(TDriver::PAGE_SIZE).unwrap() }
     }
     fn read(&mut self, start_addr: usize, mut buf: &mut [u8]) -> Result<(), ErrorCode> {
         let mut addr = start_addr;
