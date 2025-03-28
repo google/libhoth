@@ -23,7 +23,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "@crates//:ufmt",
-        "@mutask//types:mutask-types",
+        "@mutask//types",
     ],
 )
 
@@ -36,8 +36,8 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":flash_driver",
-        "@mutask//subtle:mutask-subtle",
-        "@mutask//types:mutask-types",
+        "@mutask//subtle",
+        "@mutask//types",
     ],
 )
 
@@ -56,9 +56,9 @@ rust_library(
     deps = [
         ":flash",
         "@crates//:zerocopy",
-        "@mutask//subtle:mutask-subtle",
-        "@mutask//types:mutask-types",
-        "@mutask//userlib:mutask-userlib",
+        "@mutask//subtle",
+        "@mutask//types",
+        "@mutask//userlib",
     ],
 )
 
@@ -75,7 +75,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//contrib/io",
-        "//types:mutask-types",
+        "//types",
         "@crates//:zerocopy",
     ],
 )
@@ -102,8 +102,8 @@ rust_library(
         "@crates//:zerocopy",
         "@mutask//contrib/io",
         "@mutask//contrib/spi",
-        "@mutask//subtle:mutask-subtle",
-        "@mutask//types:mutask-types",
+        "@mutask//subtle",
+        "@mutask//types",
     ],
 )
 
