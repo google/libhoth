@@ -19,6 +19,7 @@ use mutask_types::error::{self, ErrorCode};
 /// Trait for random access read
 pub trait RandomRead {
     fn read(&mut self, start_addr: usize, dst: &mut [u8]) -> Result<(), ErrorCode>;
+    fn size(&self) -> usize;
 }
 
 impl RandomRead for &[u8] {
@@ -32,6 +33,9 @@ impl RandomRead for &[u8] {
         dst.copy_from_slice(src);
         Ok(())
     }
+    fn size(&self) -> usize {
+        self.len()
+    }
 }
 
 #[cfg(test)]
@@ -43,7 +47,8 @@ mod test {
         let mut src: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
         let mut dst: [u8; 3] = [0; 3];
         assert!(src.read(6, &mut dst).is_ok());
-        assert_eq!(&dst, &[7, 8, 9])
+        assert_eq!(&dst, &[7, 8, 9]);
+        assert_eq!(RandomRead::size(&src), 9);
     }
 
     #[test]

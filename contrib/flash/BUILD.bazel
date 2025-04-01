@@ -52,6 +52,9 @@ rust_library(
         "flash_ipc.rs",
     ],
     crate_name = "mutask_flash_ipc",
+    proc_macro_deps = [
+        "@crates//:zerocopy-derive",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":flash",

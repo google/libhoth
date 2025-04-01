@@ -14,6 +14,8 @@
 
 #![no_std]
 
+use core::num::NonZero;
+
 use mutask_types::error::ErrorCode;
 
 pub trait FlashDriver {
@@ -23,6 +25,7 @@ pub trait FlashDriver {
     const READ_ALIGNMENT: usize;
     const PROGRAM_ALIGNMENT: usize;
 
+    fn size(&self) -> NonZero<usize>;
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
     fn start_erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
     fn start_program(&mut self, start_address: usize, data: &[u8]) -> Result<(), ErrorCode>;

@@ -15,7 +15,7 @@
 #![cfg_attr(not(test), no_std)]
 
 use bitfield_struct::bitfield;
-use core::cmp::min;
+use core::{cmp::min, num::NonZero};
 use mutask_subtle::PowerOf2Usize;
 use zerocopy::{FromZeros, IntoBytes};
 use zerocopy_derive::{FromBytes, Immutable, IntoBytes};
@@ -25,7 +25,7 @@ use mutask_io::RandomRead;
 use mutask_sfdp::SfdpReader;
 use mutask_spi::SpiHost;
 use mutask_types::error::{
-    ErrorCode, FLASH_GENERIC_ADDR_OUT_OF_BOUNDS, FLASH_GENERIC_BAD_ALIGNMENT,
+    self, ErrorCode, FLASH_GENERIC_ADDR_OUT_OF_BOUNDS, FLASH_GENERIC_BAD_ALIGNMENT,
 };
 
 // The maximum number of bytes the opcode + address + dummy bytes at the start
@@ -39,7 +39,7 @@ pub struct SpiFlashConfig {
     pub addr_mode: AddressingMode,
 
     /// The total size of the flash in bytes
-    pub size: usize,
+    pub size: NonZero<usize>,
 }
 impl SpiFlashConfig {
     pub fn from_sfdp_conservative(sfdp_bytes: impl RandomRead) -> Result<Self, ErrorCode> {
@@ -47,7 +47,8 @@ impl SpiFlashConfig {
         let table = sfdp.basic_flash_parameters()?;
 
         let size = usize::try_from(table.table_jesd216().memory_density.byte_len()?).unwrap();
-        let config = if size <= (1 << 24) {
+        let size = NonZero::new(size).ok_or(error::FLASH_GENERIC_INVALID_SIZE)?;
+        let config = if size.get() <= (1 << 24) {
             SpiFlashConfig {
                 size,
                 addr_mode: AddressingMode::_3Byte,
@@ -85,10 +86,6 @@ impl<S: SpiHost> SpiFlash<S> {
         Ok(Self::new(spi, config))
     }
 
-    pub fn size(&self) -> usize {
-        self.config.size
-    }
-
     fn wait_for_busy_to_clear(&mut self) -> Result<(), ErrorCode> {
         let mut status = Status::new_zeroed();
         loop {
@@ -106,7 +103,7 @@ impl<S: SpiHost> SpiFlash<S> {
         let Some(end_addr) = start_addr.checked_add(len) else {
             return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
         };
-        if end_addr > self.size() {
+        if end_addr > self.size().get() {
             return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
         }
         Ok(())
@@ -121,6 +118,9 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
     fn page_size(&self) -> PowerOf2Usize {
         const { PowerOf2Usize::new(Self::PAGE_SIZE).unwrap() }
     }
+    fn size(&self) -> core::num::NonZero<usize> {
+        self.config.size
+    }
 
     fn read(
         &mut self,
@@ -133,7 +133,7 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
             buf,
             self.config.read_opcode,
             self.config.addr_mode,
-            self.config.size,
+            self.config.size.get(),
         )
     }
     fn program(&mut self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
@@ -226,10 +226,9 @@ impl<'a, S: SpiHost> SfdpRandRead<'a, S> {
         Self { spi }
     }
 }
+const SFDP_MEM_SIZE: usize = 1 << 24;
 impl<S: SpiHost> RandomRead for SfdpRandRead<'_, S> {
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
-        const SFDP_MEM_SIZE: usize = 1 << 24;
-
         read_common(
             self.spi,
             start_addr,
@@ -238,6 +237,9 @@ impl<S: SpiHost> RandomRead for SfdpRandRead<'_, S> {
             AddressingMode::_3ByteWithDummy,
             SFDP_MEM_SIZE,
         )
+    }
+    fn size(&self) -> usize {
+        SFDP_MEM_SIZE
     }
 }
 
@@ -370,6 +372,21 @@ mod test {
             (&[0x5a, 0, 0, 16, 0]).into(),
             sfdp_bytes[16..][..9 * 4].to_vec().into(),
         );
+    }
+
+    #[test]
+    fn test_size_8mb() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * 1024 * 1024));
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        assert_eq!(8 * 1024 * 1024, flash.size().get());
+    }
+    #[test]
+    fn test_size_128mb() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(128 * 1024 * 1024));
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        assert_eq!(128 * 1024 * 1024, flash.size().get());
     }
 
     #[test]
