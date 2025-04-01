@@ -36,6 +36,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":flash_driver",
+        "@mutask//contrib/io",
         "@mutask//subtle",
         "@mutask//types",
     ],

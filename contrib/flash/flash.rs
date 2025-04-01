@@ -16,6 +16,7 @@
 
 use core::{cmp::min, num::NonZero};
 use mutask_flash_driver::FlashDriver;
+use mutask_io::RandomRead;
 use mutask_subtle::PowerOf2Usize;
 use mutask_types::{error::ErrorCode, Blocking};
 
@@ -29,6 +30,13 @@ pub trait Flash {
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
     fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
     fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
+
+    fn random_reader(&mut self) -> impl RandomRead
+    where
+        Self: Sized,
+    {
+        FlashRandomReader(self)
+    }
 }
 
 /// A trait that can be used to constrain the page-size of the flash. If you
@@ -98,6 +106,16 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver,
             addr += chunk.len();
         }
         Ok(())
+    }
+}
+
+struct FlashRandomReader<'a, F: Flash>(&'a mut F);
+impl<F: Flash> RandomRead for FlashRandomReader<'_, F> {
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+        self.0.read(start_addr, buf)
+    }
+    fn size(&self) -> usize {
+        self.0.size().get()
     }
 }
 
@@ -193,6 +211,18 @@ mod test {
     }
 
     #[test]
+    pub fn test_size() {
+        let flash_driver = FakeFlashDriver::new((0..255).collect());
+        let mut flash = BlockingFlash {
+            driver: flash_driver,
+            blocking: FakeBlocking(),
+        };
+
+        assert_eq!(flash.size().get(), 255);
+        assert_eq!(flash.random_reader().size(), 255);
+    }
+
+    #[test]
     pub fn test_read() {
         let flash_driver = FakeFlashDriver::new((0..255).collect());
 
@@ -211,6 +241,10 @@ mod test {
 
         let mut buf = [0_u8; 4];
         flash.read(2, &mut buf).unwrap();
+        assert_eq!(buf, [2, 3, 4, 5]);
+
+        let mut buf = [0_u8; 4];
+        flash.random_reader().read(2, &mut buf).unwrap();
         assert_eq!(buf, [2, 3, 4, 5]);
 
         let mut buf = [0_u8; 4];

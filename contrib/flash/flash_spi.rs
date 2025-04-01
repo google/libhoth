@@ -378,15 +378,17 @@ mod test {
     fn test_size_8mb() {
         let mut fake_spi = FakeSpiHost::new();
         preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * 1024 * 1024));
-        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
         assert_eq!(8 * 1024 * 1024, flash.size().get());
+        assert_eq!(8 * 1024 * 1024, flash.random_reader().size());
     }
     #[test]
     fn test_size_128mb() {
         let mut fake_spi = FakeSpiHost::new();
         preprogram_sfdp(&mut fake_spi, gen_sfdp(128 * 1024 * 1024));
-        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
         assert_eq!(128 * 1024 * 1024, flash.size().get());
+        assert_eq!(128 * 1024 * 1024, flash.random_reader().size());
     }
 
     #[test]
