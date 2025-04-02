@@ -118,3 +118,22 @@ rust_test(
         "@mutask//contrib/spi:spi_fake",
     ],
 )
+
+rust_library(
+    name = "flash_fake",
+    srcs = [
+        "flash_fake.rs",
+    ],
+    crate_name = "mutask_flash_fake",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flash",
+        "@mutask//subtle",
+        "@mutask//types",
+    ],
+)
+
+rust_test(
+    name = "flash_fake_test",
+    crate = ":flash_fake",
+)
