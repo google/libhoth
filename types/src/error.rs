@@ -153,3 +153,4 @@ pub const IPC_BAD_REQ_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0000);
 pub const IPC_RESPONSE_TOO_LARGE: ErrorCode = ErrorCode::new_const(0xae1e_0001);
 pub const IPC_UNKNOWN_OP: ErrorCode = ErrorCode::new_const(0xae1e_0002);
 pub const IPC_RESPONSE_BAD_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0003);
+pub const IPC_BAD_REQ: ErrorCode = ErrorCode::new_const(0xae1e_0004);
