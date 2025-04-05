@@ -154,7 +154,7 @@ impl ConfigDescriptor {
 
         let mut i = 0;
         while i < self.interfaces.len() {
-            let (iface_buf, iface_buf_len) = self.interfaces[i].serialize::<RESULT_SIZE>(i as u8);
+            let (iface_buf, iface_buf_len) = self.interfaces[i].serialize::<RESULT_SIZE>();
             let mut iface_offset = 0;
             while iface_offset < iface_buf_len {
                 buf[offset] = iface_buf[iface_offset];
@@ -170,6 +170,7 @@ impl ConfigDescriptor {
 pub struct InterfaceDescriptor {
     pub name: StringHandle,
     pub alternate_setting: u8,
+    pub interface_number: u8,
     pub interface_class: u8,
     pub interface_sub_class: u8,
     pub interface_protocol: u8,
@@ -193,10 +194,7 @@ impl InterfaceDescriptor {
         }
         result
     }
-    pub const fn serialize<const RESULT_SIZE: usize>(
-        &self,
-        index: u8,
-    ) -> ([u8; RESULT_SIZE], usize) {
+    pub const fn serialize<const RESULT_SIZE: usize>(&self) -> ([u8; RESULT_SIZE], usize) {
         assert!(RESULT_SIZE >= self.total_size());
 
         let mut buf = [0u8; RESULT_SIZE];
@@ -205,7 +203,7 @@ impl InterfaceDescriptor {
         buf[0] = 9;
         // bDescriptorType = Interface
         buf[1] = 4;
-        buf[2] = index;
+        buf[2] = self.interface_number;
         buf[3] = self.alternate_setting;
         buf[4] = self.endpoints.len() as u8;
         buf[5] = self.interface_class;
@@ -526,6 +524,7 @@ mod tests {
         remote_wakeup: false,
         interfaces: &[InterfaceDescriptor {
             name: INTERFACE_NAME_HANDLE,
+            interface_number: 0,
             alternate_setting: 0,
             interface_class: 0xff,
             interface_sub_class: 0xff,
@@ -572,6 +571,7 @@ mod tests {
             remote_wakeup: false,
             interfaces: &[InterfaceDescriptor {
                 name: INTERFACE_NAME_HANDLE,
+                interface_number: 0,
                 alternate_setting: 0,
                 interface_class: 0xfe,
                 interface_sub_class: 0x01,
