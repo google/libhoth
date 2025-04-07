@@ -86,6 +86,7 @@ impl core::fmt::Debug for ErrorCode {
         core::fmt::Display::fmt(self, f)
     }
 }
+impl core::error::Error for ErrorCode {}
 
 pub const KERN_UNKNOWN: ErrorCode = ErrorCode::new_const(0xb6e8_0000);
 
