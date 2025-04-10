@@ -43,7 +43,7 @@ pub struct SpiFlashConfig {
 }
 impl SpiFlashConfig {
     pub fn from_sfdp_conservative(sfdp_bytes: impl RandomRead) -> Result<Self, ErrorCode> {
-        let mut sfdp = SfdpReader::new(sfdp_bytes);
+        let mut sfdp = SfdpReader::new(sfdp_bytes)?;
         let table = sfdp.basic_flash_parameters()?;
 
         let size = usize::try_from(table.table_jesd216().memory_density.byte_len()?).unwrap();
@@ -338,7 +338,7 @@ mod test {
             major_rev: 1,
             minor_rev: 0,
             access_protocol: AccessProtocol::LEGACY,
-            num_parameter_header: 1,
+            num_parameter_header: 0, // 0-based => 0 means 1 header
         };
         const SFDP_PARAMETER_HEADER: mutask_sfdp::ParameterHeader = mutask_sfdp::ParameterHeader {
             parameter_id_lsb: 0x00,

@@ -23,7 +23,7 @@ use mutask_types::{
     error::{self, ErrorCode},
     time::Duration,
 };
-use zerocopy::{FromZeros, IntoBytes};
+use zerocopy::{FromBytes, FromZeros, IntoBytes};
 use zerocopy_derive::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
@@ -106,11 +106,18 @@ pub struct ParameterHeader {
     pub parameter_id_msb: u8,
 }
 
-impl ParameterHeader {
-    pub const BASIC_FLASH_PARAMETER_TABLE: u16 = 0xFF00;
+#[derive(Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct FunctionSpecificParameterTableIdAssignments(pub u16);
+impl FunctionSpecificParameterTableIdAssignments {
+    pub const BASIC_FLASH: Self = Self(0xFF00);
+    pub const _4B_ADDRESS_INSTRUCTION_TABLE: Self = Self(0xFF84);
+}
 
-    pub fn parameter_id(&self) -> u16 {
-        ((self.parameter_id_msb as u16) << 8) | self.parameter_id_lsb as u16
+impl ParameterHeader {
+    pub fn parameter_id(&self) -> FunctionSpecificParameterTableIdAssignments {
+        let val = ((self.parameter_id_msb as u16) << 8) | self.parameter_id_lsb as u16;
+        FunctionSpecificParameterTableIdAssignments(val)
     }
 }
 
@@ -1443,6 +1450,17 @@ pub struct BasicFlashParameterTable {
     pub table_jesd216f: BasicFlashParameterTableJESD216F,
 }
 
+trait ParameterTable {
+    const FUNCTION: FunctionSpecificParameterTableIdAssignments;
+    const MIN_SIZE: usize;
+}
+
+impl ParameterTable for BasicFlashParameterTable {
+    const FUNCTION: FunctionSpecificParameterTableIdAssignments =
+        FunctionSpecificParameterTableIdAssignments::BASIC_FLASH;
+    const MIN_SIZE: usize = size_of::<BasicFlashParameterTableJESD216>();
+}
+
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, Debug)]
 #[repr(C)]
 pub struct BasicFlashParameterTableJESD216 {
@@ -1500,13 +1518,67 @@ macro_rules! field_opt_getter {
     };
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct BasicFlashParameters {
-    pub header: ParameterHeader,
-    table: BasicFlashParameterTable,
+#[bitfield(u32)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+pub struct _4BInstructionTableWord1 {
+    pub _1s_1s_1s_read_support: bool,
+    pub _1s_1s_1s_fast_read_support: bool,
+    pub _1s_1s_2s_fast_read_support: bool,
+    pub _1s_2s_2s_fast_read_support: bool,
+    pub _1s_1s_4s_fast_read_support: bool,
+    pub _1s_4s_4s_fast_read_support: bool,
+    pub _1s_1s_1s_page_program_support: bool,
+    pub _1s_1s_4s_page_program_support: bool,
+    pub _1s_4s_4s_page_program_support: bool,
+    pub erase_type_1_support: bool,
+    pub erase_type_2_support: bool,
+    pub erase_type_3_support: bool,
+    pub erase_type_4_support: bool,
+    pub _1s_1d_1d_dtr_read_support: bool,
+    pub _1s_2d_2d_dtr_read_support: bool,
+    pub _1s_4d_4d_dtr_read_support: bool,
+    pub volatile_sector_lock_read_support: bool,
+    pub volatile_sector_lock_write_support: bool,
+    pub non_volatile_sector_lock_read_support: bool,
+    pub non_volatile_sector_lock_write_support: bool,
+    pub _1s_1s_8s_fast_read_support: bool,
+    pub _1s_8s_8s_fast_read_support: bool,
+    pub _1s_8d_8d_dtr_read_support: bool,
+    pub _1s_1s_8s_page_program_support: bool,
+    pub _1s_8s_8s_page_program_support: bool,
+    #[bits(7)]
+    __: u8,
 }
 
-impl BasicFlashParameters {
+#[bitfield(u32)]
+#[derive(PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+pub struct _4BInstructionTableWord2 {
+    pub erase_type_1_instr: u8,
+    pub erase_type_2_instr: u8,
+    pub erase_type_3_instr: u8,
+    pub erase_type_4_instr: u8,
+}
+
+#[derive(Debug, PartialEq, Eq, FromBytes, IntoBytes, KnownLayout)]
+#[repr(C)]
+pub struct _4BInstructionTable {
+    pub word1: _4BInstructionTableWord1,
+    pub word2: _4BInstructionTableWord2,
+}
+
+impl ParameterTable for _4BInstructionTable {
+    const FUNCTION: FunctionSpecificParameterTableIdAssignments =
+        FunctionSpecificParameterTableIdAssignments::_4B_ADDRESS_INSTRUCTION_TABLE;
+    const MIN_SIZE: usize = size_of::<_4BInstructionTable>();
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct HeaderAndTable<T> {
+    pub header: ParameterHeader,
+    table: T,
+}
+
+impl HeaderAndTable<BasicFlashParameterTable> {
     pub fn table_jesd216(&self) -> BasicFlashParameterTableJESD216 {
         self.table.table_jesd216
     }
@@ -1517,11 +1589,19 @@ impl BasicFlashParameters {
 
 pub struct SfdpReader<R: RandomRead> {
     reader: R,
+    basic_flash_header: Option<ParameterHeader>,
+    _4b_instructions_header: Option<ParameterHeader>,
 }
 
 impl<R: RandomRead> SfdpReader<R> {
-    pub fn new(reader: R) -> Self {
-        SfdpReader { reader }
+    pub fn new(reader: R) -> Result<Self, ErrorCode> {
+        let mut sfdp_reader = Self {
+            reader,
+            basic_flash_header: None,
+            _4b_instructions_header: None,
+        };
+        sfdp_reader.parse_headers()?;
+        Ok(sfdp_reader)
     }
 
     pub fn header(&mut self) -> Result<SfdpHeader, ErrorCode> {
@@ -1539,7 +1619,7 @@ impl<R: RandomRead> SfdpReader<R> {
         Ok(parameter_header)
     }
 
-    pub fn basic_flash_parameters(&mut self) -> Result<BasicFlashParameters, ErrorCode> {
+    fn parse_headers(&mut self) -> Result<(), ErrorCode> {
         let sfdp_header = self.header()?;
         if !sfdp_header.sig.is_valid() {
             return Err(error::FLASH_GENERIC_SFDP_INVALID_SIGNATURE);
@@ -1547,34 +1627,88 @@ impl<R: RandomRead> SfdpReader<R> {
         if sfdp_header.major_rev != 1 {
             return Err(error::FLASH_GENERIC_SFDP_UNSUPPORTED_HEADER_MAJOR_REV);
         }
-        // TODO: Find the most up to date version we support
+
+        // TODO: Use the most up to date version we support
+        // Right now it will just overwrite with the latest header that matches the function
         for index in 0..=sfdp_header.num_parameter_header {
-            let parameter_header = self.parameter_header(index)?;
+            let Ok(parameter_header) = self.parameter_header(index) else {
+                // Failed to parse this header.
+                continue;
+            };
             if parameter_header.major_rev != 1 {
-                return Err(error::FLASH_GENERIC_SFDP_UNSUPPORTED_PARAMS_MAJOR_REV);
-            }
-            if parameter_header.parameter_id() != ParameterHeader::BASIC_FLASH_PARAMETER_TABLE {
+                // unsupported header, but maybe we can find another supported one
                 continue;
             }
-            let bytes_len = (parameter_header.len_in_dwords as usize)
-                .checked_mul(size_of::<u32>())
-                .ok_or(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_LONG)?;
-            if bytes_len < size_of::<BasicFlashParameterTableJESD216>() {
-                return Err(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT);
-            }
-            let mut table_inner = BasicFlashParameterTable::new_zeroed();
-            self.reader.read(
-                parameter_header.ptr.as_usize(),
-                &mut table_inner.as_mut_bytes()
-                    [..bytes_len.min(size_of::<BasicFlashParameterTable>())],
-            )?;
-
-            return Ok(BasicFlashParameters {
-                header: parameter_header,
-                table: table_inner,
-            });
+            let h = match parameter_header.parameter_id() {
+                FunctionSpecificParameterTableIdAssignments::BASIC_FLASH => {
+                    &mut self.basic_flash_header
+                }
+                FunctionSpecificParameterTableIdAssignments::_4B_ADDRESS_INSTRUCTION_TABLE => {
+                    &mut self._4b_instructions_header
+                }
+                _ => {
+                    // Skip header
+                    continue;
+                }
+            };
+            *h = Some(parameter_header);
         }
-        Err(error::FLASH_GENERIC_SFDP_NO_VALID_PARAMETER_HEADER_FOUND)
+        Ok(())
+    }
+
+    fn read_table<T: Sized + FromZeros + IntoBytes + FromBytes + ParameterTable>(
+        &mut self,
+    ) -> Result<HeaderAndTable<T>, ErrorCode> {
+        let Some(parameter_header) = (match T::FUNCTION {
+            FunctionSpecificParameterTableIdAssignments::BASIC_FLASH => self.basic_flash_header,
+            FunctionSpecificParameterTableIdAssignments::_4B_ADDRESS_INSTRUCTION_TABLE => {
+                self._4b_instructions_header
+            }
+            _ => unreachable!(),
+        }) else {
+            return Err(error::FLASH_GENERIC_SFDP_NO_VALID_PARAMETER_HEADER_FOUND);
+        };
+        let mut table_inner = T::new_zeroed();
+
+        self.read_table_common(parameter_header, T::MIN_SIZE, table_inner.as_mut_bytes())?;
+
+        Ok(HeaderAndTable {
+            header: parameter_header,
+            table: table_inner,
+        })
+    }
+
+    fn read_table_common(
+        &mut self,
+        parameter_header: ParameterHeader,
+        min_bytes: usize,
+        target_slice: &mut [u8],
+    ) -> Result<(), ErrorCode> {
+        let bytes_len = (parameter_header.len_in_dwords as usize)
+            .checked_mul(size_of::<u32>())
+            .ok_or(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_LONG)?
+            .min(target_slice.len());
+        if bytes_len < min_bytes {
+            return Err(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT);
+        }
+
+        self.reader.read(
+            parameter_header.ptr.as_usize(),
+            &mut target_slice[..bytes_len],
+        )?;
+        Ok(())
+    }
+
+    pub fn basic_flash_parameters(
+        &mut self,
+    ) -> Result<HeaderAndTable<BasicFlashParameterTable>, ErrorCode> {
+        self.read_table::<BasicFlashParameterTable>()
+    }
+
+    pub fn _4b_instructions_parameters(
+        &mut self,
+    ) -> Result<HeaderAndTable<_4BInstructionTable>, ErrorCode> {
+        self.read_table::<_4BInstructionTable>()
     }
 }
 
@@ -1607,9 +1741,8 @@ mod test {
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         ];
-        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
-            reader: sfdp_bytes_params_too_long,
-        };
+        let mut sfdp_reader: SfdpReader<&[u8]> =
+            SfdpReader::new(sfdp_bytes_params_too_long).unwrap();
         let params = sfdp_reader.basic_flash_parameters().unwrap();
         assert!(params.table_jesd216f().is_some());
     }
@@ -1637,9 +1770,8 @@ mod test {
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         ];
-        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
-            reader: sfdp_bytes_params_too_short,
-        };
+        let mut sfdp_reader: SfdpReader<&[u8]> =
+            SfdpReader::new(sfdp_bytes_params_too_short).unwrap();
         assert_eq!(
             sfdp_reader.basic_flash_parameters(),
             Err(FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT)
@@ -1670,7 +1802,7 @@ mod test {
             0xff, 0xff, 0xff, 0xff,
         ];
 
-        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader { reader: sfdp_bytes };
+        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader::new(sfdp_bytes).unwrap();
 
         let sfdp_header = sfdp_reader.header().unwrap();
         assert!(sfdp_header.sig.is_valid());
@@ -1679,11 +1811,11 @@ mod test {
         assert_eq!(sfdp_header.minor_rev, 5);
         assert_eq!(sfdp_header.num_parameter_header, 0);
 
-        let basic_flash: BasicFlashParameters = sfdp_reader.basic_flash_parameters().unwrap();
+        let basic_flash = sfdp_reader.basic_flash_parameters().unwrap();
 
         assert_eq!(
             basic_flash.header.parameter_id(),
-            ParameterHeader::BASIC_FLASH_PARAMETER_TABLE
+            FunctionSpecificParameterTableIdAssignments::BASIC_FLASH
         );
         assert_eq!(basic_flash.header.major_rev, 1);
         assert_eq!(basic_flash.header.minor_rev, 5);
@@ -1930,6 +2062,7 @@ mod test {
         sfdp_bytes: &'a [u8],
         expected_mem_density: u32,
         expected_page_size_from_jesd216a: Option<usize>,
+        expected_4b_table: bool,
     }
 
     const TEST_SAMPLES: &[TestSample] = &[
@@ -1949,6 +2082,7 @@ mod test {
             ],
             expected_mem_density: 64 * 1024 * 1024,
             expected_page_size_from_jesd216a: Some(256),
+            expected_4b_table: false,
         },
         TestSample {
             name: "test_2",
@@ -1966,6 +2100,7 @@ mod test {
             ],
             expected_mem_density: 32 * 1024 * 1024,
             expected_page_size_from_jesd216a: None, // doesn't support JESD216A
+            expected_4b_table: false,
         },
         TestSample {
             name: "test_3",
@@ -1983,6 +2118,7 @@ mod test {
             ],
             expected_mem_density: 32 * 1024 * 1024,
             expected_page_size_from_jesd216a: Some(256),
+            expected_4b_table: false,
         },
         TestSample {
             name: "test_4",
@@ -2000,23 +2136,34 @@ mod test {
             ],
             expected_mem_density: 64 * 1024 * 1024,
             expected_page_size_from_jesd216a: None, // doesn't support JESD216A
+            expected_4b_table: false,
         },
         TestSample {
             name: "test_5",
             sfdp_bytes: &[
-                0x53, 0x46, 0x44, 0x50, 0x06, 0x01, 0x02, 0xFF, 0x00, 0x06, 0x01, 0x10, 0x30, 0x00,
-                0x00, 0xFF, 0xC2, 0x00, 0x01, 0x04, 0x10, 0x01, 0x00, 0xFF, 0x84, 0x00, 0x01, 0x02,
-                0xC0, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xE5, 0x20, 0xFB, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F,
-                0x44, 0xEB, 0x08, 0x6B, 0x08, 0x3B, 0x04, 0xBB, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                0x00, 0xFF, 0xFF, 0xFF, 0x44, 0xEB, 0x0C, 0x20, 0x0F, 0x52, 0x10, 0xD8, 0x00, 0xFF,
-                0xD6, 0x49, 0xC5, 0x00, 0x81, 0xDF, 0x04, 0xE3, 0x44, 0x03, 0x67, 0x38, 0x30, 0xB0,
-                0x30, 0xB0, 0xF7, 0xBD, 0xD5, 0x5C, 0x4A, 0x9E, 0x29, 0xFF, 0xF0, 0x50, 0xF9, 0x85,
-                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                0xFF, 0xFF,
+                0x53, 0x46, 0x44, 0x50, 0x06, 0x01, 0x02, 0xFF, //
+                // v=1.6, l=0x10, ptr=0x30, f=0xff00
+                0x00, 0x06, 0x01, 0x10, 0x30, 0x00, 0x00, 0xFF, //
+                // v=1.0, l=0x04, ptr=0x10, f=0xffc2
+                0xC2, 0x00, 0x01, 0x04, 0x10, 0x01, 0x00, 0xFF, //
+                // v=1.0, l=0x02, ptr=0xC0, f=0xff84, the data is outside of this sample data
+                0x84, 0x00, 0x01, 0x02, 0xC0, 0x00, 0x00, 0xFF, //
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, //
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, //
+                0xE5, 0x20, 0xFB, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, //
+                0x44, 0xEB, 0x08, 0x6B, 0x08, 0x3B, 0x04, 0xBB, //
+                0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, //
+                0xFF, 0xFF, 0x44, 0xEB, 0x0C, 0x20, 0x0F, 0x52, //
+                0x10, 0xD8, 0x00, 0xFF, 0xD6, 0x49, 0xC5, 0x00, //
+                0x81, 0xDF, 0x04, 0xE3, 0x44, 0x03, 0x67, 0x38, //
+                0x30, 0xB0, 0x30, 0xB0, 0xF7, 0xBD, 0xD5, 0x5C, //
+                0x4A, 0x9E, 0x29, 0xFF, 0xF0, 0x50, 0xF9, 0x85, //
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, //
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, //
             ],
             expected_mem_density: 64 * 1024 * 1024,
             expected_page_size_from_jesd216a: Some(256),
+            expected_4b_table: true,
         },
         TestSample {
             name: "test_6",
@@ -2034,6 +2181,7 @@ mod test {
             ],
             expected_mem_density: 128 * 1024 * 1024,
             expected_page_size_from_jesd216a: Some(256),
+            expected_4b_table: true,
         },
         TestSample {
             name: "test_7",
@@ -2051,6 +2199,7 @@ mod test {
             ],
             expected_mem_density: 128 * 1024 * 1024,
             expected_page_size_from_jesd216a: Some(256),
+            expected_4b_table: true,
         },
         TestSample {
             name: "test_8",
@@ -2072,6 +2221,7 @@ mod test {
             ],
             expected_mem_density: 16 * 1024 * 1024,
             expected_page_size_from_jesd216a: Some(256),
+            expected_4b_table: false,
         },
         TestSample {
             name: "test_9",
@@ -2098,6 +2248,7 @@ mod test {
             ],
             expected_mem_density: 128 * 1024 * 1024,
             expected_page_size_from_jesd216a: Some(256),
+            expected_4b_table: true,
         },
     ];
 
@@ -2105,10 +2256,8 @@ mod test {
     fn test_all_samples() {
         for td in TEST_SAMPLES {
             println!("Sample name: {}", td.name);
-            let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader {
-                reader: td.sfdp_bytes,
-            };
-            let basic_flash: BasicFlashParameters = sfdp_reader.basic_flash_parameters().unwrap();
+            let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader::new(td.sfdp_bytes).unwrap();
+            let basic_flash = sfdp_reader.basic_flash_parameters().unwrap();
             assert_eq!(
                 basic_flash
                     .table_jesd216()
@@ -2122,7 +2271,44 @@ mod test {
                     .table_jesd216a()
                     .map(|t| t.word11.page_size().value()),
                 td.expected_page_size_from_jesd216a
-            )
+            );
+            if td.expected_4b_table {
+                assert!(sfdp_reader._4b_instructions_header.is_some());
+            } else {
+                assert_eq!(sfdp_reader._4b_instructions_header, None);
+            }
         }
+    }
+
+    #[test]
+    fn get_4b_table() {
+        let sfdp_bytes: &[u8] = &[
+            0x53, 0x46, 0x44, 0x50, 0x06, 0x01, 0x01, 0xFF, 0x00, 0x06, 0x01, 0x10, 0x80, 0x00,
+            0x00, 0xFF, 0x84, 0x00, 0x01, 0x02, 0xD0, 0x00, 0x00, 0xFF, 0x03, 0x00, 0x01, 0x02,
+            0xF0, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xE5, 0x20, 0xFB, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F, 0x44, 0xEB, 0x08, 0x6B,
+            0x08, 0x3B, 0x42, 0xBB, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF,
+            0x40, 0xEB, 0x0C, 0x20, 0x0F, 0x52, 0x10, 0xD8, 0x00, 0x00, 0x36, 0x02, 0xA6, 0x00,
+            0x82, 0xEA, 0x14, 0xE2, 0xE9, 0x63, 0x76, 0x33, 0x7A, 0x75, 0x7A, 0x75, 0xF7, 0xA2,
+            0xD5, 0x5C, 0x19, 0xF7, 0x4D, 0xFF, 0xE9, 0x70, 0xF9, 0xA5, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0A,
+            0xF0, 0xFF, 0x21, 0xFF, 0xDC, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF,
+        ];
+
+        let mut sfdp_reader: SfdpReader<&[u8]> = SfdpReader::new(sfdp_bytes).unwrap();
+        let table = sfdp_reader.read_table::<_4BInstructionTable>().unwrap();
+        assert!(table.table.word1.erase_type_1_support());
+        assert!(table.table.word1.erase_type_3_support());
+        assert_eq!(table.table.word2.erase_type_1_instr(), 0x21);
+        assert_eq!(table.table.word2.erase_type_3_instr(), 0xdc);
     }
 }
