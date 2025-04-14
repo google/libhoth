@@ -38,6 +38,28 @@ pub trait Flash {
         FlashRandomReader(self)
     }
 }
+impl<F: Flash> Flash for &mut F {
+    #[inline(always)]
+    fn page_size(&self) -> PowerOf2Usize {
+        (**self).page_size()
+    }
+    #[inline(always)]
+    fn size(&self) -> NonZero<usize> {
+        (**self).size()
+    }
+    #[inline(always)]
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+        (**self).read(start_addr, buf)
+    }
+    #[inline(always)]
+    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
+        (**self).program(start_addr, data)
+    }
+    #[inline(always)]
+    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
+        (**self).erase_page(start_addr)
+    }
+}
 
 /// A trait that can be used to constrain the page-size of the flash. If you
 /// just need to read the page size at runtime, use Flash::page_size() instead.
