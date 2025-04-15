@@ -51,6 +51,9 @@ use crate::{DescriptorType, Direction};
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[repr(transparent)]
 pub struct StringHandle(pub u8);
+impl StringHandle {
+    pub const NONE: Self = StringHandle(0);
+}
 
 pub struct DeviceDescriptor {
     pub device_class: DeviceClass,
