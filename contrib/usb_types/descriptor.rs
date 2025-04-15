@@ -419,6 +419,7 @@ macro_rules! string_descriptor {
 #[derive(Debug)]
 pub struct DescriptorOverflowErr();
 
+#[inline(always)]
 pub fn hex_utf16_descriptor(dest: &mut [u8], src: &[u8]) -> Result<usize, DescriptorOverflowErr> {
     const { assert!(cfg!(target_endian = "little")) };
     const HEX_CHARS: [u8; 16] = *b"0123456789abcdef";
