@@ -402,7 +402,7 @@ impl<const BYTE_LEN: usize> StringDescriptor<BYTE_LEN> {
 }
 
 #[derive(Clone, Copy)]
-pub struct StringDescriptorRef<'a>(&'a Aligned<A4, [u8]>);
+pub struct StringDescriptorRef<'a>(pub &'a Aligned<A4, [u8]>);
 impl<'a> StringDescriptorRef<'a> {
     pub const fn as_bytes(self) -> &'a Aligned<A4, [u8]> {
         self.0
