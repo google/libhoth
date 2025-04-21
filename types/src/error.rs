@@ -151,7 +151,14 @@ pub const FLASH_GENERIC_SFDP_PARAMETERS_TOO_LONG: ErrorCode = FLASH_GENERIC.sub_
 pub const FLASH_OPENTITAN: ErrorPrefix = ErrorPrefix::new_const(0xcd7e);
 
 pub const IPC_BAD_REQ_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0000);
-pub const IPC_RESPONSE_TOO_LARGE: ErrorCode = ErrorCode::new_const(0xae1e_0001);
-pub const IPC_UNKNOWN_OP: ErrorCode = ErrorCode::new_const(0xae1e_0002);
+
+pub const IPC_RESPONSE_TOO_LARGE_U32: u32 = 0xae1e_0001;
+pub const IPC_RESPONSE_TOO_LARGE: ErrorCode = ErrorCode::new_const(IPC_RESPONSE_TOO_LARGE_U32);
+
+pub const IPC_UNKNOWN_OP_U32: u32 = 0xae1e_0002;
+pub const IPC_UNKNOWN_OP: ErrorCode = ErrorCode::new_const(IPC_UNKNOWN_OP_U32);
+
 pub const IPC_RESPONSE_BAD_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0003);
-pub const IPC_BAD_REQ: ErrorCode = ErrorCode::new_const(0xae1e_0004);
+
+pub const IPC_BAD_REQ_U32: u32 = 0xae1e_0004;
+pub const IPC_BAD_REQ: ErrorCode = ErrorCode::new_const(IPC_BAD_REQ_U32);
