@@ -22,7 +22,7 @@ rust_library(
     crate_name = "mutask_flash_driver",
     visibility = ["//visibility:public"],
     deps = [
-        "@crates//:ufmt",
+        "@crates_mutask//:ufmt",
         "@mutask//types",
     ],
 )
@@ -54,12 +54,12 @@ rust_library(
     ],
     crate_name = "mutask_flash_ipc",
     proc_macro_deps = [
-        "@crates//:zerocopy-derive",
+        "@crates_mutask//:zerocopy-derive",
     ],
     visibility = ["//visibility:public"],
     deps = [
         ":flash",
-        "@crates//:zerocopy",
+        "@crates_mutask//:zerocopy",
         "@mutask//subtle",
         "@mutask//types",
         "@mutask//userlib",
@@ -73,14 +73,14 @@ rust_library(
     ],
     crate_name = "mutask_sfdp",
     proc_macro_deps = [
-        "@crates//:bitfield-struct",
-        "@crates//:zerocopy-derive",
+        "@crates_mutask//:bitfield-struct",
+        "@crates_mutask//:zerocopy-derive",
     ],
     visibility = ["//visibility:public"],
     deps = [
         "//contrib/io",
         "//types",
-        "@crates//:zerocopy",
+        "@crates_mutask//:zerocopy",
     ],
 )
 
@@ -96,14 +96,14 @@ rust_library(
     ],
     crate_name = "mutask_flash_spi",
     proc_macro_deps = [
-        "@crates//:bitfield-struct",
-        "@crates//:zerocopy-derive",
+        "@crates_mutask//:bitfield-struct",
+        "@crates_mutask//:zerocopy-derive",
     ],
     visibility = ["//visibility:public"],
     deps = [
         ":flash",
         ":sfdp",
-        "@crates//:zerocopy",
+        "@crates_mutask//:zerocopy",
         "@mutask//contrib/io",
         "@mutask//contrib/spi",
         "@mutask//subtle",

@@ -22,7 +22,7 @@ rust_library(
     crate_name = "mutask_subtle",
     visibility = ["//visibility:public"],
     deps = [
-        "@crates//:zerocopy",
+        "@crates_mutask//:zerocopy",
     ],
 )
 
