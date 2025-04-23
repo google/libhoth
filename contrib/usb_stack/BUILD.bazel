@@ -20,8 +20,8 @@ rust_library(
     crate_name = "mutask_usb_stack",
     visibility = ["//visibility:public"],
     deps = [
-        "@crates_mutask//:aligned",
-        "@crates_mutask//:zerocopy",
+        "//third_party:aligned",
+        "//third_party:zerocopy",
         "@mutask//contrib/usb_types",
     ],
 )

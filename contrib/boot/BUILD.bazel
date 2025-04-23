@@ -21,12 +21,12 @@ rust_library(
     ],
     crate_name = "mutask_boot",
     proc_macro_deps = [
-        "@crates_mutask//:bitfield-struct",
-        "@crates_mutask//:zerocopy-derive",
+        "//third_party:bitfield_struct",
+        "//third_party:zerocopy_derive",
     ],
     visibility = ["//visibility:public"],
     deps = [
-        "@crates_mutask//:ufmt",
-        "@crates_mutask//:zerocopy",
+        "//third_party:ufmt",
+        "//third_party:zerocopy",
     ],
 )
