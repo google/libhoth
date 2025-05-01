@@ -60,6 +60,11 @@ impl TryFrom<u32> for ErrorCode {
         Ok(Self(NonZero::new(value).ok_or(())?))
     }
 }
+impl From<ErrorCode> for u32 {
+    fn from(value: ErrorCode) -> Self {
+        value.0.get()
+    }
+}
 impl uDisplay for ErrorCode {
     fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
     where
@@ -142,6 +147,7 @@ pub const USER_FAULT_SEND_TARGET_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_cons
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
+pub const USER_ERR_CANNOT_SEND_TO_SELF: ErrorCode = ErrorCode::new_const(0x78b7_0003);
 
 pub const KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_0000);
 pub const KERN_FAULT_RECV_VM_INDEX_OUT_OF_BOUND: ErrorCode = ErrorCode::new_const(0x78b8_0001);
