@@ -138,13 +138,24 @@ impl ConfigDescriptor {
         assert!(self.total_size() == RESULT_SIZE);
         let mut buf = [0u8; RESULT_SIZE];
 
+        // alternates don't count towards total
+        // as interfaces numbers are per spec monotonically increasing, we can use that as the count
+        let mut uniq_interface_count = 0;
+        let mut i = 0;
+        while i < self.interfaces.len() {
+            if self.interfaces[i].interface_number + 1 > uniq_interface_count {
+                uniq_interface_count = self.interfaces[i].interface_number + 1
+            }
+            i += 1;
+        }
+
         // sizeof descriptor
         buf[0] = 9;
         // bDescriptorType = Configuration
         buf[1] = 2;
         buf[2] = ((RESULT_SIZE & 0x00ff) >> 0) as u8;
         buf[3] = ((RESULT_SIZE & 0xff00) >> 8) as u8;
-        buf[4] = self.interfaces.len() as u8;
+        buf[4] = uniq_interface_count;
         buf[5] = self.configuration_value;
         // iConfiguration
         buf[6] = 0;
