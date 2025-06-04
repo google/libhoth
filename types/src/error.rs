@@ -52,6 +52,12 @@ impl ErrorCode {
             Err(e) => e.0.get(),
         }
     }
+    pub const fn u32_as_result(val: u32) -> Result<(), ErrorCode> {
+        match NonZero::new(val) {
+            Some(val) => Err(ErrorCode(val)),
+            None => Ok(()),
+        }
+    }
 }
 impl TryFrom<u32> for ErrorCode {
     type Error = ();
@@ -203,3 +209,96 @@ pub const IPC_RESPONSE_TOO_LARGE: ErrorCode = ErrorCode::new_const(0xae1e_0001);
 pub const IPC_UNKNOWN_OP: ErrorCode = ErrorCode::new_const(0xae1e_0002);
 pub const IPC_RESPONSE_BAD_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0003);
 pub const IPC_BAD_REQ: ErrorCode = ErrorCode::new_const(0xae1e_0004);
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_error_prefix() {
+        let prefix = ErrorPrefix::new_const(0x7fb4);
+        assert_eq!(u32::from(prefix.sub_error(0x4183)), 0x7fb4_4183);
+        assert_eq!(u32::from(prefix.sub_error(0x1cfb)), 0x7fb4_1cfb);
+    }
+
+    #[test]
+    #[should_panic(expected = "ErrorPrefixes must be non-zero")]
+    fn test_error_prefix_zero() {
+        ErrorPrefix::new_const(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "ErrorCodes must be non-zero")]
+    fn test_error_code_zero() {
+        ErrorCode::new_const(0);
+    }
+
+    #[test]
+    fn test_result_as_u32() {
+        assert_eq!(
+            ErrorCode::result_as_u32(Err(IO_GENERIC_READ_OUT_OF_BOUNDS)),
+            0x89c7_0001,
+        );
+        assert_eq!(
+            ErrorCode::result_as_u32(Err(KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS)),
+            0x78b8_0000,
+        );
+        assert_eq!(ErrorCode::result_as_u32(Ok(())), 0,);
+    }
+
+    #[test]
+    fn test_u32_as_result() {
+        assert_eq!(
+            ErrorCode::u32_as_result(0x89c7_0001),
+            Err(IO_GENERIC_READ_OUT_OF_BOUNDS)
+        );
+        assert_eq!(
+            ErrorCode::u32_as_result(0x78b8_0000),
+            Err(KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS),
+        );
+        assert_eq!(ErrorCode::u32_as_result(0), Ok(()));
+    }
+
+    #[test]
+    fn test_try_from_u32() {
+        assert_eq!(
+            ErrorCode::try_from(0x89c7_0001),
+            Ok(IO_GENERIC_READ_OUT_OF_BOUNDS),
+        );
+        assert_eq!(
+            ErrorCode::try_from(0x78b8_0000),
+            Ok(KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS),
+        );
+        assert_eq!(ErrorCode::try_from(0), Err(()),);
+    }
+
+    #[test]
+    fn test_into_u32() {
+        assert_eq!(u32::from(IO_GENERIC_READ_OUT_OF_BOUNDS), 0x89c7_0001,);
+        assert_eq!(u32::from(KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS), 0x78b8_0000,);
+    }
+
+    #[test]
+    fn test_udisplay() {
+        let mut buf = mutask_trace::Buffer::<20>::new();
+        uwrite!(&mut buf, "{}", IO_GENERIC_READ_OUT_OF_BOUNDS).unwrap();
+        assert_eq!(buf.as_bytes(), b"0x89c70001")
+    }
+
+    #[test]
+    fn test_udebug() {
+        let mut buf = mutask_trace::Buffer::<20>::new();
+        uwrite!(&mut buf, "{:?}", IO_GENERIC_READ_OUT_OF_BOUNDS).unwrap();
+        assert_eq!(buf.as_bytes(), b"0x89c70001")
+    }
+
+    #[test]
+    fn test_display() {
+        assert_eq!(format!("{IO_GENERIC_READ_OUT_OF_BOUNDS}"), "0x89c70001")
+    }
+
+    #[test]
+    fn test_debug() {
+        assert_eq!(format!("{IO_GENERIC_READ_OUT_OF_BOUNDS:?}"), "0x89c70001")
+    }
+}
