@@ -179,6 +179,19 @@ pub const KERN_FAULT_BAD_CONFIG_IRQ_INDEX: ErrorCode = ErrorCode::new_const(0x78
 
 pub const IO_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x89c7);
 pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
+pub const IO_GENERIC_ZEROCOPY_CONV_ALIGN: ErrorCode = IO_GENERIC.sub_error(2);
+pub const IO_GENERIC_ZEROCOPY_CONV_SIZE: ErrorCode = IO_GENERIC.sub_error(3);
+pub const IO_GENERIC_ZEROCOPY_CONV_VALID: ErrorCode = IO_GENERIC.sub_error(4);
+
+impl<A, S, V> From<zerocopy::ConvertError<A, S, V>> for ErrorCode {
+    fn from(value: zerocopy::ConvertError<A, S, V>) -> Self {
+        match value {
+            zerocopy::ConvertError::Alignment(_) => IO_GENERIC_ZEROCOPY_CONV_ALIGN,
+            zerocopy::ConvertError::Size(_) => IO_GENERIC_ZEROCOPY_CONV_SIZE,
+            zerocopy::ConvertError::Validity(_) => IO_GENERIC_ZEROCOPY_CONV_VALID,
+        }
+    }
+}
 
 pub const FLASH_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x3326);
 pub const FLASH_GENERIC_BUSY: ErrorCode = FLASH_GENERIC.sub_error(0);
