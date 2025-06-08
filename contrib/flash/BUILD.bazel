@@ -22,7 +22,6 @@ rust_library(
     crate_name = "mutask_flash_driver",
     visibility = ["//visibility:public"],
     deps = [
-        "//third_party:ufmt",
         "@mutask//types",
     ],
 )
