@@ -15,6 +15,7 @@
 use core::mem::size_of;
 
 use aligned::{Aligned, A4};
+use ufmt::uWrite;
 
 pub const USB_CLASS_AUDIO: u8 = 0x01;
 pub const USB_CLASS_COMMUNIATIONS: u8 = 0x02;
@@ -428,15 +429,18 @@ macro_rules! string_descriptor {
 }
 
 #[derive(Debug)]
-pub struct DescriptorOverflowErr();
+pub enum DescriptorErr {
+    Overflow,
+    Encoding,
+}
 
 #[inline(always)]
-pub fn hex_utf16_descriptor(dest: &mut [u8], src: &[u8]) -> Result<usize, DescriptorOverflowErr> {
+pub fn hex_utf16_descriptor(dest: &mut [u8], src: &[u8]) -> Result<usize, DescriptorErr> {
     const { assert!(cfg!(target_endian = "little")) };
     const HEX_CHARS: [u8; 16] = *b"0123456789abcdef";
     let total_len = src.len() * 4 + 2;
     if dest.len() < total_len || total_len > 255 {
-        return Err(DescriptorOverflowErr());
+        return Err(DescriptorErr::Overflow);
     }
     dest[0] = total_len as u8;
     dest[1] = DescriptorType::STRING.0;
@@ -456,9 +460,108 @@ pub fn hex_utf16_descriptor(dest: &mut [u8], src: &[u8]) -> Result<usize, Descri
 pub fn hex_utf16_descriptor_aligned<'a>(
     dest: &'a mut Aligned<A4, [u8]>,
     src: &[u8],
-) -> Result<StringDescriptorRef<'a>, DescriptorOverflowErr> {
+) -> Result<StringDescriptorRef<'a>, DescriptorErr> {
     let len = hex_utf16_descriptor(dest, src)?;
     Ok(StringDescriptorRef(&dest[..len]))
+}
+
+pub struct StringDescriptorWritter<'a> {
+    buf: &'a mut Aligned<A4, [u8]>,
+    index: usize,
+}
+impl<'a> StringDescriptorWritter<'a> {
+    pub fn new(buf: &'a mut Aligned<A4, [u8]>) -> Result<Self, DescriptorErr> {
+        if buf.len() < 2 || buf.len() > 2 + 255 {
+            return Err(DescriptorErr::Overflow);
+        }
+        *buf.get_mut(1).unwrap() = DescriptorType::STRING.0;
+        Ok(StringDescriptorWritter { buf, index: 2 })
+    }
+    pub fn finalize(self) -> Result<StringDescriptorRef<'a>, DescriptorErr> {
+        *self.buf.get_mut(0).ok_or(DescriptorErr::Overflow)? =
+            u8::try_from(self.index).map_err(|_| DescriptorErr::Overflow)?;
+
+        if self.index > self.buf.len() {
+            return Err(DescriptorErr::Overflow);
+        }
+        Ok(StringDescriptorRef(&self.buf[..self.index]))
+    }
+}
+impl uWrite for StringDescriptorWritter<'_> {
+    type Error = core::fmt::Error;
+
+    fn write_str(&mut self, s: &str) -> Result<(), Self::Error> {
+        let bytes = s.as_bytes();
+        let remaining_buf = self.buf.get_mut(self.index..).ok_or(core::fmt::Error)?;
+
+        if remaining_buf.len() < bytes.len() * 2 {
+            return Err(core::fmt::Error);
+        }
+
+        for &b in bytes {
+            if b >= 0x80 {
+                return Err(core::fmt::Error);
+            }
+            *self.buf.get_mut(self.index).ok_or(core::fmt::Error)? = b;
+            *self.buf.get_mut(self.index + 1).ok_or(core::fmt::Error)? = 0;
+            self.index += 2;
+        }
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test_string_descriptor_writter {
+    use aligned::{Aligned, A4};
+    use core::ops::Deref;
+    use ufmt::uwrite;
+
+    use crate::StringDescriptorWritter;
+
+    #[test]
+    fn works() {
+        let mut buf = Aligned::<A4, _>([0u8; 30]);
+        let mut writter = StringDescriptorWritter::new(&mut buf).unwrap();
+        uwrite!(writter, "Hello").unwrap();
+        uwrite!(writter, " ").unwrap();
+        uwrite!(writter, "World").unwrap();
+        let result = writter.finalize().unwrap();
+        assert_eq!(
+            result.as_bytes().deref(),
+            &[
+                24, 3, b'H', 0, b'e', 0, b'l', 0, b'l', 0, b'o', 0, b' ', 0, b'W', 0, b'o', 0,
+                b'r', 0, b'l', 0, b'd', 0
+            ]
+        );
+    }
+
+    #[test]
+    fn too_small_buffer() {
+        let mut buf = Aligned::<A4, _>([0u8; 1]);
+        assert!(StringDescriptorWritter::new(&mut buf).is_err());
+    }
+
+    #[test]
+    fn too_big_buffer() {
+        let mut buf = Aligned::<A4, _>([0u8; 258]);
+        assert!(StringDescriptorWritter::new(&mut buf).is_err());
+    }
+
+    #[test]
+    fn too_small_to_fit() {
+        let mut buf = Aligned::<A4, _>([0u8; 12]);
+        let mut writter = StringDescriptorWritter::new(&mut buf).unwrap();
+        uwrite!(writter, "Hello").unwrap();
+        assert!(uwrite!(writter, " ").is_err());
+    }
+
+    #[test]
+    fn non_ascii_char() {
+        let mut buf = Aligned::<A4, _>([0u8; 20]);
+        let mut writter = StringDescriptorWritter::new(&mut buf).unwrap();
+        assert!(uwrite!(writter, "Héllö").is_err());
+    }
 }
 
 pub struct DfuFunctionalDescriptor {
