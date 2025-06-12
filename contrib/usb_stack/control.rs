@@ -41,7 +41,7 @@ pub trait UsbControlHandler {
         match setup.request().direction() {
             Direction::DeviceToHost => {
                 let (action, ev) = self.handle_setup_in(setup, buf);
-                (action.into_usb_action(), ev)
+                (action.into_usb_action(setup), ev)
             }
             Direction::HostToDevice => {
                 let (action, ev) = self.handle_setup_out(setup);
@@ -61,13 +61,9 @@ pub enum SetupInAction<'a> {
     Stall,
 }
 impl<'a> SetupInAction<'a> {
-    fn into_usb_action(self) -> UsbAction<'a> {
+    fn into_usb_action(self, setup: &SetupPacket) -> UsbAction<'a> {
         match self {
-            Self::TransferIn(data) => UsbAction::TransferIn {
-                endpoint: 0,
-                data,
-                zlp: data.is_empty(),
-            },
+            Self::TransferIn(data) => UsbAction::control_transfer_in_or_stall(0, setup, data),
             Self::Stall => UsbAction::StallInAndOut { endpoint: 0 },
         }
     }

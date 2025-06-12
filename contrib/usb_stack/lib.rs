@@ -45,6 +45,8 @@ pub enum UsbAction<'a> {
     TransferIn {
         endpoint: u8,
         data: &'a Aligned<A4, [u8]>,
+        /// If zlp=true and `data.len()` is a multiple of MAX_PACKET_SIZE,
+        /// send a zero-length packet after sending all the data.
         zlp: bool,
     },
     StallInAndOut {
@@ -55,6 +57,25 @@ pub enum UsbAction<'a> {
     },
 }
 impl<'a> UsbAction<'a> {
+    #[inline(always)]
+    #[track_caller]
+    pub fn control_transfer_in_or_stall(
+        endpoint: u8,
+        pkt: &SetupPacket,
+        data: &'a Aligned<A4, [u8]>,
+    ) -> Self {
+        if data.len() > pkt.length().into() {
+            Self::StallInAndOut { endpoint }
+        } else {
+            Self::TransferIn {
+                endpoint,
+                data,
+                // Per USB Specs 5.5.3, we need to send ZLP for control transfers
+                // if the response is less than requested.
+                zlp: data.is_empty() || data.len() < pkt.length().into(),
+            }
+        }
+    }
     pub fn merge(&mut self, new_action: UsbAction<'a>) {
         match new_action {
             UsbAction::None => {}
@@ -150,11 +171,7 @@ impl SimpleEp0 {
                     if response.len() > setup_pkt.length().into() {
                         *response = &(*response)[..setup_pkt.length().into()];
                     }
-                    UsbAction::TransferIn {
-                        endpoint: 0,
-                        data: response,
-                        zlp: response.is_empty(),
-                    }
+                    UsbAction::control_transfer_in_or_stall(0, &setup_pkt, response)
                 } else {
                     UsbAction::StallInAndOut { endpoint: 0 }
                 }
