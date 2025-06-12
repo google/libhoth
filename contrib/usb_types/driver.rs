@@ -60,10 +60,10 @@ pub trait UsbPacket {
 
     /// Copy the packet data from the peripheral buffer into SRAM. Will fault if
     /// `self.len()` > `dest.len()`.
-    fn copy_to_uninit(self, dest: &mut [MaybeUninit<u32>]) -> &[u8];
+    fn copy_to_uninit(self, dest: &mut [MaybeUninit<u32>]) -> &Aligned<A4, [u8]>;
 
     /// Copy the packet data from the peripheral buffer into SRAM.
-    fn copy_to(self, dest: &mut [u32]) -> &[u8];
+    fn copy_to(self, dest: &mut [u32]) -> &Aligned<A4, [u8]>;
 
     fn is_empty(&self) -> bool {
         self.len() == 0
