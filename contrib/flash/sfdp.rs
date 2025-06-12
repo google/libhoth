@@ -750,10 +750,10 @@ pub struct BasicFlashWord14 {
 }
 
 #[bitfield(u8)]
-struct StatusRegisterPollingDeviceBusy {
-    legacy_polling_supported: bool,
+pub struct StatusRegisterPollingDeviceBusy {
+    pub legacy_polling_supported: bool,
 
-    bit_7_polled_any_time: bool,
+    pub bit_7_polled_any_time: bool,
 
     #[bits(6)]
     __: u8,
@@ -786,7 +786,7 @@ pub struct BasicFlashWord15 {
 
 #[bitfield(u8)]
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
-struct ModeDisableSequence4S4S4S {
+pub struct ModeDisableSequence4S4S4S {
     pub issue_ff_instr: bool,
     pub issue_f5_instr: bool,
     pub read_mod_write_seq: bool,
@@ -797,7 +797,7 @@ struct ModeDisableSequence4S4S4S {
 
 #[bitfield(u8)]
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
-struct ModeEnableSequence4S4S4S {
+pub struct ModeEnableSequence4S4S4S {
     pub set_qe: bool,
     pub issue_38_instr: bool,
     pub issue_35_instr: bool,
@@ -809,7 +809,7 @@ struct ModeEnableSequence4S4S4S {
 
 #[bitfield(u8)]
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
-struct ModeExitMethod044 {
+pub struct ModeExitMethod044 {
     pub mod_bits_00: bool,
     pub input_io1: bool,
     __: bool,
@@ -821,7 +821,7 @@ struct ModeExitMethod044 {
 
 #[bitfield(u8)]
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
-struct ModeEntryMethod044 {
+pub struct ModeEntryMethod044 {
     pub mod_bits_a5: bool,
     pub instr_85: bool,
     pub mod_bits_ax: bool,
@@ -830,7 +830,7 @@ struct ModeEntryMethod044 {
 }
 
 #[derive(Debug)]
-enum QuadEnableRequirements {
+pub enum QuadEnableRequirements {
     NoQeBit = 0b000,
     QeBit1SR2A = 0b001,
     QeBit6SR1 = 0b010,
