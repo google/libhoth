@@ -30,3 +30,23 @@ rust_test(
     name = "io_test",
     crate = ":io",
 )
+
+rust_library(
+    name = "fifostream",
+    srcs = [
+        "fifostream.rs",
+    ],
+    crate_name = "mutask_fifostream",
+    proc_macro_deps = [
+        "//third_party:zerocopy_derive",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party:zerocopy",
+    ],
+)
+
+rust_test(
+    name = "fifostream_test",
+    crate = ":fifostream",
+)
