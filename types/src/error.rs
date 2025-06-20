@@ -182,6 +182,7 @@ pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
 pub const IO_GENERIC_ZEROCOPY_CONV_ALIGN: ErrorCode = IO_GENERIC.sub_error(2);
 pub const IO_GENERIC_ZEROCOPY_CONV_SIZE: ErrorCode = IO_GENERIC.sub_error(3);
 pub const IO_GENERIC_ZEROCOPY_CONV_VALID: ErrorCode = IO_GENERIC.sub_error(4);
+pub const IO_GENERIC_WRITE_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(5);
 
 impl<A, S, V> From<zerocopy::ConvertError<A, S, V>> for ErrorCode {
     fn from(value: zerocopy::ConvertError<A, S, V>) -> Self {
