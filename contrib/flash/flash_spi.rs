@@ -86,6 +86,10 @@ impl<S: SpiHost> SpiFlash<S> {
         Ok(Self::new(spi, config))
     }
 
+    pub fn config(&self) -> &SpiFlashConfig {
+        &self.config
+    }
+
     fn wait_for_busy_to_clear(&mut self) -> Result<(), ErrorCode> {
         let mut status = Status::new_zeroed();
         loop {
