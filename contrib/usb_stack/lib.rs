@@ -24,8 +24,6 @@ use mutask_usb_types::SetupPacket;
 use mutask_usb_types::StringDescriptorRef;
 use mutask_usb_types::StringHandle;
 
-pub mod control;
-
 pub trait DescriptorSource {
     const DEVICE_DESC_BYTES: &'static Aligned<A4, [u8]>;
     const CONFIG_DESC_BYTES: &'static Aligned<A4, [u8]>;
