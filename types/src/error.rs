@@ -178,6 +178,7 @@ pub const KERN_FAULT_IRQ_COMPLETE_CALLED_NO_TASK_INDEX: ErrorCode =
     ErrorCode::new_const(0x78b8_0010);
 pub const KERN_FAULT_BAD_CONFIG_IRQ_INDEX: ErrorCode = ErrorCode::new_const(0x78b8_0011);
 pub const KERN_FAULT_BAD_ERROR_CODE: ErrorCode = ErrorCode::new_const(0x78b8_0012);
+pub const KERN_FAULT_CHILD_FAULT_WRONG_PARENT_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0013);
 
 pub const IO_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x89c7);
 pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
