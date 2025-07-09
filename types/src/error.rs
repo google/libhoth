@@ -150,6 +150,7 @@ pub const USER_FAULT_EXCEPTION_STORE_PAGE_FAULT: ErrorCode = USER_FAULT_EXCEPTIO
 pub const USER_FAULT_UNKNOWN_OPCODE_PREFIX: ErrorPrefix = ErrorPrefix::new_const(0x78b5);
 
 pub const USER_FAULT_SEND_TARGET_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0001);
+pub const USER_FAULT_REPLY_TARGET_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0002);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
