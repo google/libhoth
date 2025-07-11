@@ -65,6 +65,21 @@ impl<T: Copy, const LEN: usize> FifoStream<T, LEN> {
             read_pos: Cell::new(read_pos),
         }
     }
+    pub fn reader_at(&self, mut position: usize) -> FifoReader<T, LEN> {
+        // If no data is available at this offset, it will be incremented to the first
+        // available data.
+        if self.write_pos.get().wrapping_sub(position) > LEN {
+            if self.full.get() == 0 {
+                position = 0;
+            } else {
+                position = self.write_pos.get().wrapping_sub(LEN);
+            }
+        }
+        FifoReader {
+            stream: self,
+            read_pos: Cell::new(position),
+        }
+    }
     pub fn write(&self, data: &[T]) {
         let mask = Self::mask();
         let mut pos = self.write_pos.get();
@@ -76,6 +91,9 @@ impl<T: Copy, const LEN: usize> FifoStream<T, LEN> {
         if pos >= LEN {
             self.full.set(1);
         }
+    }
+    pub fn write_pos(&self) -> usize {
+        self.write_pos.get()
     }
 }
 
@@ -181,5 +199,23 @@ mod test {
         let reader1 = queue.reader();
         assert_eq!(reader1.read(&mut buf), ReadResult::Read(9));
         assert_eq!(&buf, b"The quick");
+    }
+
+    #[test]
+    fn reader_at() {
+        let mut buf = [b'*'; 3];
+        let queue = FifoStream::<u8, 64>::new();
+        queue.write(b"The quick brown fox jumps over the lazy dog");
+        // buffer not full
+        let reader1 = queue.reader_at(0x1000);
+        assert_eq!(reader1.pos(), 0);
+        queue.write(b"The quick brown fox jumps over the lazy dog");
+        // bufer full
+        let reader2 = queue.reader_at(0x1000);
+        assert_eq!(reader2.pos(), (43 + 43) - 64);
+        // get reader at a specific valid point
+        let reader3 = queue.reader_at(40);
+        assert_eq!(reader3.read(&mut buf), ReadResult::Read(3));
+        assert_eq!(&buf, b"dog");
     }
 }
