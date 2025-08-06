@@ -14,15 +14,17 @@
 
 #![no_std]
 
-use aligned::Aligned;
 use aligned::A4;
-use mutask_usb_types::driver::{UsbDriver, UsbEvent, UsbPacket};
+use aligned::Aligned;
 use mutask_usb_types::DescriptorInfo;
 use mutask_usb_types::DescriptorType;
 use mutask_usb_types::Request;
 use mutask_usb_types::SetupPacket;
 use mutask_usb_types::StringDescriptorRef;
 use mutask_usb_types::StringHandle;
+use mutask_usb_types::driver::UsbDriver;
+use mutask_usb_types::driver::UsbEvent;
+use mutask_usb_types::driver::UsbPacket;
 
 pub trait DescriptorSource {
     const DEVICE_DESC_BYTES: &'static Aligned<A4, [u8]>;

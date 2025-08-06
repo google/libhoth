@@ -12,13 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::cell::{Ref, RefCell, RefMut};
-use std::ops::{Deref, DerefMut};
-use std::{num::NonZero, rc::Rc};
+use std::cell::Ref;
+use std::cell::RefCell;
+use std::cell::RefMut;
+use std::num::NonZero;
+use std::ops::Deref;
+use std::ops::DerefMut;
+use std::rc::Rc;
 
 use mutask_flash::Flash;
 use mutask_subtle::PowerOf2Usize;
-use mutask_types::error::{self, ErrorCode};
+use mutask_types::error;
+use mutask_types::error::ErrorCode;
 
 #[derive(Clone)]
 pub struct FlashFake {

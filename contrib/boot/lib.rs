@@ -15,7 +15,9 @@
 #![no_std]
 
 use bitfield_struct::bitfield;
-use zerocopy_derive::{FromBytes, Immutable, IntoBytes};
+use zerocopy_derive::FromBytes;
+use zerocopy_derive::Immutable;
+use zerocopy_derive::IntoBytes;
 
 #[bitfield(u32)]
 #[derive(Eq, PartialEq, FromBytes, Immutable, IntoBytes)]

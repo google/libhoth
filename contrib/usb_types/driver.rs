@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use aligned::{Aligned, A4};
+use aligned::A4;
+use aligned::Aligned;
 use core::mem::MaybeUninit;
 
 use crate::SetupPacket;

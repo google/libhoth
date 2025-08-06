@@ -19,12 +19,16 @@ const _: () = assert!(cfg!(target_endian = "little"));
 use bitfield_struct::bitfield;
 use core::mem::offset_of;
 use mutask_io::RandomRead;
-use mutask_types::{
-    error::{self, ErrorCode},
-    time::Duration,
-};
-use zerocopy::{FromBytes, FromZeros, IntoBytes};
-use zerocopy_derive::{FromBytes, Immutable, IntoBytes, KnownLayout};
+use mutask_types::error;
+use mutask_types::error::ErrorCode;
+use mutask_types::time::Duration;
+use zerocopy::FromBytes;
+use zerocopy::FromZeros;
+use zerocopy::IntoBytes;
+use zerocopy_derive::FromBytes;
+use zerocopy_derive::Immutable;
+use zerocopy_derive::IntoBytes;
+use zerocopy_derive::KnownLayout;
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 #[repr(transparent)]

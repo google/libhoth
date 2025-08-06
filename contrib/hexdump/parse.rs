@@ -318,7 +318,11 @@ mod test {
         );
 
         assert_eq!(
-            parse("00000000  5b 6f b3 40 f4 ea 5d 76  74 e9 eb c5 cb 40 97 35  |[o.@..]vt....@.5|\n\n"), Err(Error::new(ErrorKind::UnexpectedLine, 2)));
+            parse(
+                "00000000  5b 6f b3 40 f4 ea 5d 76  74 e9 eb c5 cb 40 97 35  |[o.@..]vt....@.5|\n\n"
+            ),
+            Err(Error::new(ErrorKind::UnexpectedLine, 2))
+        );
 
         assert_eq!(
             parse(

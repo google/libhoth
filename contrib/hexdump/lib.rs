@@ -15,8 +15,8 @@
 mod fmt;
 mod parse;
 
-pub use fmt::format;
 pub use fmt::HexDump;
+pub use fmt::format;
 pub use parse::parse;
 pub use parse::parse_bytes;
 

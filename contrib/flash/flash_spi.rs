@@ -15,18 +15,24 @@
 #![cfg_attr(not(test), no_std)]
 
 use bitfield_struct::bitfield;
-use core::{cmp::min, num::NonZero};
+use core::cmp::min;
+use core::num::NonZero;
 use mutask_subtle::PowerOf2Usize;
-use zerocopy::{FromZeros, IntoBytes};
-use zerocopy_derive::{FromBytes, Immutable, IntoBytes};
+use zerocopy::FromZeros;
+use zerocopy::IntoBytes;
+use zerocopy_derive::FromBytes;
+use zerocopy_derive::Immutable;
+use zerocopy_derive::IntoBytes;
 
-use mutask_flash::{Flash, FlashPageSize};
+use mutask_flash::Flash;
+use mutask_flash::FlashPageSize;
 use mutask_io::RandomRead;
 use mutask_sfdp::SfdpReader;
 use mutask_spi::SpiHost;
-use mutask_types::error::{
-    self, ErrorCode, FLASH_GENERIC_ADDR_OUT_OF_BOUNDS, FLASH_GENERIC_BAD_ALIGNMENT,
-};
+use mutask_types::error;
+use mutask_types::error::ErrorCode;
+use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
+use mutask_types::error::FLASH_GENERIC_BAD_ALIGNMENT;
 
 // The maximum number of bytes the opcode + address + dummy bytes at the start
 // of a transaction will need.
@@ -328,10 +334,14 @@ impl AddressingMode {
 
 #[cfg(test)]
 mod test {
-    use mutask_sfdp::{
-        AccessProtocol, BasicFlashParameterTable, MemoryDensity, SfdpHeader, SfdpSignature, U24,
-    };
-    use mutask_spi_fake::{FakeSpiHost, FakeSpiTransfer};
+    use mutask_sfdp::AccessProtocol;
+    use mutask_sfdp::BasicFlashParameterTable;
+    use mutask_sfdp::MemoryDensity;
+    use mutask_sfdp::SfdpHeader;
+    use mutask_sfdp::SfdpSignature;
+    use mutask_sfdp::U24;
+    use mutask_spi_fake::FakeSpiHost;
+    use mutask_spi_fake::FakeSpiTransfer;
 
     use super::*;
 

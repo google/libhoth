@@ -89,7 +89,13 @@ impl SpiHost for FakeSpiHost<'_> {
             Response::Data(data) => {
                 let skipped_resp_bytes = req.len() - program.prefix.len();
                 if data.len() != resp.len() + skipped_resp_bytes {
-                    panic!("Expected transaction with prefix {:x?} to return {} bytes, but a response of len {} was requested ({} bytes skipped)", program.prefix, data.len(), resp.len(), skipped_resp_bytes)
+                    panic!(
+                        "Expected transaction with prefix {:x?} to return {} bytes, but a response of len {} was requested ({} bytes skipped)",
+                        program.prefix,
+                        data.len(),
+                        resp.len(),
+                        skipped_resp_bytes
+                    )
                 }
                 resp.copy_from_slice(&data[skipped_resp_bytes..]);
                 let mut tx = vec![];
@@ -111,7 +117,8 @@ mod test {
     use mutask_spi::SpiHost;
     use mutask_types::error;
 
-    use crate::{FakeSpiHost, FakeSpiTransfer};
+    use crate::FakeSpiHost;
+    use crate::FakeSpiTransfer;
 
     #[test]
     #[should_panic(expected = "Unexpected SPI transaction")]

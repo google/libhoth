@@ -14,7 +14,8 @@
 
 #![no_std]
 
-use core::mem::{self, MaybeUninit};
+use core::mem;
+use core::mem::MaybeUninit;
 use core::slice;
 
 mod power_of_2;

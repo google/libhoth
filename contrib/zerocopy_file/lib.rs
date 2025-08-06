@@ -20,8 +20,12 @@ use std::io::Read;
 use std::mem::size_of;
 use std::path::Path;
 
-use anyhow::{anyhow, Context, Result};
-use zerocopy::{FromBytes, Immutable, IntoBytes};
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::anyhow;
+use zerocopy::FromBytes;
+use zerocopy::Immutable;
+use zerocopy::IntoBytes;
 
 /// Reads a zerocopy-compatible struct from a file.
 ///
@@ -84,7 +88,9 @@ mod test {
 
     #[test]
     fn test() {
-        use zerocopy_derive::{FromBytes, Immutable, IntoBytes};
+        use zerocopy_derive::FromBytes;
+        use zerocopy_derive::Immutable;
+        use zerocopy_derive::IntoBytes;
 
         #[derive(Debug, Eq, PartialEq, FromBytes, Immutable, IntoBytes)]
         struct TestStruct {

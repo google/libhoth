@@ -14,7 +14,8 @@
 
 #![no_std]
 
-use mutask_types::error::{self, ErrorCode};
+use mutask_types::error;
+use mutask_types::error::ErrorCode;
 
 /// Trait for random access read
 pub trait RandomRead {

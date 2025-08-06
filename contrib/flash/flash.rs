@@ -14,11 +14,13 @@
 
 #![cfg_attr(not(test), no_std)]
 
-use core::{cmp::min, num::NonZero};
+use core::cmp::min;
+use core::num::NonZero;
 use mutask_flash_driver::FlashDriver;
 use mutask_io::RandomRead;
 use mutask_subtle::PowerOf2Usize;
-use mutask_types::{error::ErrorCode, Blocking};
+use mutask_types::Blocking;
+use mutask_types::error::ErrorCode;
 
 pub trait Flash {
     /// The size (and alignment) of erase operations.
@@ -321,13 +323,17 @@ mod test {
             .unwrap();
         assert_eq!(
             flash.driver.data[0x38..0x44],
-            [0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xff, 0xff]
+            [
+                0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xff, 0xff
+            ]
         );
 
         flash.program(0x40, &[0x24, 0x25]).unwrap();
         assert_eq!(
             flash.driver.data[0x38..0x44],
-            [0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x04, 0x05, 0xff, 0xff]
+            [
+                0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x04, 0x05, 0xff, 0xff
+            ]
         );
     }
 }

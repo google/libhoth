@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use aligned::{Aligned, A4};
+use aligned::A4;
+use aligned::Aligned;
 use ufmt::uWrite;
 
 pub const USB_CLASS_AUDIO: u8 = 0x01;
@@ -45,7 +46,8 @@ pub const USB_SUBCLASS_APPLICATION_SPECIFIC_DFU: u8 = 0x01;
 pub const USB_PROTOCOL_APPLICATION_SPECIFIC_DFU_RUNTIME_MODE: u8 = 0x01;
 pub const USB_PROTOCOL_APPLICATION_SPECIFIC_DFU_DFU_MODE: u8 = 0x02;
 
-use crate::{DescriptorType, Direction};
+use crate::DescriptorType;
+use crate::Direction;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[repr(transparent)]
@@ -511,7 +513,8 @@ impl uWrite for StringDescriptorWritter<'_> {
 
 #[cfg(test)]
 mod test_string_descriptor_writter {
-    use aligned::{Aligned, A4};
+    use aligned::A4;
+    use aligned::Aligned;
     use core::ops::Deref;
     use ufmt::uwrite;
 
