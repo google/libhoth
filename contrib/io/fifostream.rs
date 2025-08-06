@@ -54,7 +54,7 @@ impl<T, const LEN: usize> FifoStream<T, LEN> {
 }
 
 impl<T: Copy, const LEN: usize> FifoStream<T, LEN> {
-    pub fn reader(&self) -> FifoReader<T, LEN> {
+    pub fn reader(&self) -> FifoReader<'_, T, LEN> {
         let read_pos = if self.full.get() != 0 {
             self.write_pos.get().wrapping_sub(LEN)
         } else {
@@ -65,7 +65,7 @@ impl<T: Copy, const LEN: usize> FifoStream<T, LEN> {
             read_pos: Cell::new(read_pos),
         }
     }
-    pub fn reader_at(&self, mut position: usize) -> FifoReader<T, LEN> {
+    pub fn reader_at(&self, mut position: usize) -> FifoReader<'_, T, LEN> {
         // If no data is available at this offset, it will be incremented to the first
         // available data.
         if self.write_pos.get().wrapping_sub(position) > LEN {

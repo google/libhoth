@@ -29,7 +29,7 @@ pub trait DescriptorSource {
     const CONFIG_DESC_BYTES: &'static Aligned<A4, [u8]>;
     const STRING_DESC_0_BYTES: &'static Aligned<A4, [u8]>;
 
-    fn get_string(&self, handle: StringHandle, lang: u16) -> Option<StringDescriptorRef>;
+    fn get_string(&self, handle: StringHandle, lang: u16) -> Option<StringDescriptorRef<'_>>;
 }
 
 pub const EMPTY: &Aligned<A4, [u8]> = &Aligned([]);

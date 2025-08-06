@@ -14,11 +14,11 @@
 
 use mutask_spi::SpiHost;
 use mutask_types::error::ErrorCode;
+use std::borrow::Cow;
 use std::cell::Ref;
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
-use std::{borrow::Cow, iter};
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct FakeSpiTransfer {
@@ -82,7 +82,7 @@ impl SpiHost for FakeSpiHost<'_> {
             .iter()
             .position(|resp| req.starts_with(&resp.prefix))
         else {
-            panic!("Unexpected SPI transaction: {:x?}", req)
+            panic!("Unexpected SPI transaction: {req:x?}")
         };
         let program = response_programs.remove(response_index);
         match program.response {
@@ -94,7 +94,7 @@ impl SpiHost for FakeSpiHost<'_> {
                 resp.copy_from_slice(&data[skipped_resp_bytes..]);
                 let mut tx = vec![];
                 tx.extend_from_slice(req);
-                tx.extend(iter::repeat(0x00).take(resp.len()));
+                tx.extend(std::iter::repeat_n(0x00, resp.len()));
 
                 let mut rx = vec![0; program.prefix.len()];
                 rx.extend_from_slice(&data);

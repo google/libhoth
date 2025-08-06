@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use core::mem::size_of;
-
 use aligned::{Aligned, A4};
 use ufmt::uWrite;
 
@@ -307,7 +305,7 @@ pub struct StringDescriptor0 {
 }
 impl StringDescriptor0 {
     pub const fn total_size(&self) -> usize {
-        2 + self.langs.len() * size_of::<u16>()
+        2 + core::mem::size_of_val(self.langs)
     }
 
     #[allow(clippy::identity_op)]
@@ -408,7 +406,7 @@ impl<const BYTE_LEN: usize> StringDescriptor<BYTE_LEN> {
         }
         StringDescriptor(Aligned(result))
     }
-    pub const fn as_ref(&self) -> StringDescriptorRef {
+    pub const fn as_ref(&self) -> StringDescriptorRef<'_> {
         StringDescriptorRef(&self.0)
     }
 }

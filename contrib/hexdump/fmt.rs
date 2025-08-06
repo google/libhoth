@@ -34,7 +34,7 @@ impl core::fmt::Display for HexDump<'_> {
             write!(f, "{offset:08x}  ")?;
             for i in 0..8 {
                 if let Some(byte) = chunk.get(i) {
-                    write!(f, "{:02x} ", byte)?;
+                    write!(f, "{byte:02x} ")?;
                 } else {
                     f.write_str("   ")?;
                 }
@@ -42,7 +42,7 @@ impl core::fmt::Display for HexDump<'_> {
             f.write_str(" ")?;
             for i in 8..16 {
                 if let Some(byte) = chunk.get(i) {
-                    write!(f, "{:02x} ", byte)?;
+                    write!(f, "{byte:02x} ")?;
                 } else {
                     f.write_str("   ")?;
                 }
