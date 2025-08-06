@@ -26,11 +26,13 @@ use core::ptr::copy_nonoverlapping;
 /// `dest` are valid and do not overlap.
 #[inline(always)]
 pub unsafe fn copy_nonoverlapping_truncated(dest: *mut [MaybeUninit<u8>], src: *const [u8]) {
-    copy_nonoverlapping(
-        src as *const u8,
-        dest as *mut u8,
-        cmp::min(src.len(), dest.len()),
-    );
+    unsafe {
+        copy_nonoverlapping(
+            src as *const u8,
+            dest as *mut u8,
+            cmp::min(src.len(), dest.len()),
+        );
+    }
 }
 
 #[cfg(test)]
