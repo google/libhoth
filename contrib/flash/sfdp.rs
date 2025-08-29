@@ -432,10 +432,10 @@ impl EraseTimeUnit {
 impl From<EraseTimeUnit> for Nanoseconds {
     fn from(value: EraseTimeUnit) -> Self {
         match value {
-            EraseTimeUnit::_1ms => Nanoseconds(1_000_000),
-            EraseTimeUnit::_16ms => Nanoseconds(16_000_000),
-            EraseTimeUnit::_128ms => Nanoseconds(128_000_000),
-            EraseTimeUnit::_1s => Nanoseconds(1_000_000_000),
+            EraseTimeUnit::_1ms => Nanoseconds::from_millis(1),
+            EraseTimeUnit::_16ms => Nanoseconds::from_millis(16),
+            EraseTimeUnit::_128ms => Nanoseconds::from_millis(128),
+            EraseTimeUnit::_1s => Nanoseconds::from_secs(1),
         }
     }
 }
@@ -505,8 +505,8 @@ impl PageProgramTimeUnit {
 impl From<PageProgramTimeUnit> for Nanoseconds {
     fn from(value: PageProgramTimeUnit) -> Self {
         match value {
-            PageProgramTimeUnit::_8us => Nanoseconds(8_000),
-            PageProgramTimeUnit::_64us => Nanoseconds(64_000),
+            PageProgramTimeUnit::_8us => Nanoseconds::from_micros(8),
+            PageProgramTimeUnit::_64us => Nanoseconds::from_micros(64),
         }
     }
 }
@@ -550,8 +550,8 @@ impl ByteProgramTimeUnit {
 impl From<ByteProgramTimeUnit> for Nanoseconds {
     fn from(value: ByteProgramTimeUnit) -> Self {
         match value {
-            ByteProgramTimeUnit::_1us => Nanoseconds(1_000),
-            ByteProgramTimeUnit::_8us => Nanoseconds(8_000),
+            ByteProgramTimeUnit::_1us => Nanoseconds::from_micros(1),
+            ByteProgramTimeUnit::_8us => Nanoseconds::from_micros(8),
         }
     }
 }
@@ -599,10 +599,10 @@ impl ChipEraseTimeUnit {
 impl From<ChipEraseTimeUnit> for Nanoseconds {
     fn from(value: ChipEraseTimeUnit) -> Self {
         match value {
-            ChipEraseTimeUnit::_16ms => Nanoseconds(16_000_000),
-            ChipEraseTimeUnit::_256ms => Nanoseconds(256_000_000),
-            ChipEraseTimeUnit::_4s => Nanoseconds(4_000_000_000),
-            ChipEraseTimeUnit::_64s => Nanoseconds(64_000_000_000),
+            ChipEraseTimeUnit::_16ms => Nanoseconds::from_millis(16),
+            ChipEraseTimeUnit::_256ms => Nanoseconds::from_millis(256),
+            ChipEraseTimeUnit::_4s => Nanoseconds::from_secs(4),
+            ChipEraseTimeUnit::_64s => Nanoseconds::from_secs(64),
         }
     }
 }
@@ -666,7 +666,7 @@ pub struct Interval64us {
 
 impl From<Interval64us> for Nanoseconds {
     fn from(value: Interval64us) -> Self {
-        (value.counts_64ms() as u64) * Nanoseconds(64_000_000)
+        (value.counts_64ms() as u64) * Nanoseconds::from_millis(64)
     }
 }
 
@@ -710,9 +710,9 @@ impl From<DurationEnumAUnit> for Nanoseconds {
     fn from(value: DurationEnumAUnit) -> Self {
         match value {
             DurationEnumAUnit::_128ns => Nanoseconds(128),
-            DurationEnumAUnit::_1us => Nanoseconds(1_000),
-            DurationEnumAUnit::_8us => Nanoseconds(8_000),
-            DurationEnumAUnit::_64us => Nanoseconds(64_000),
+            DurationEnumAUnit::_1us => Nanoseconds::from_micros(1),
+            DurationEnumAUnit::_8us => Nanoseconds::from_micros(8),
+            DurationEnumAUnit::_64us => Nanoseconds::from_micros(64),
         }
     }
 }

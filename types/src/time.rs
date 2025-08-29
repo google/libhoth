@@ -99,6 +99,83 @@ impl<const FREQ: u32> Sub<Duration<FREQ>> for Instant<FREQ> {
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Duration<const FREQ: u32>(pub u64);
+impl<const FREQ: u32> Duration<FREQ> {
+    /// Creates a `Duration` from the specified number of seconds.
+    ///
+    /// Cannot panic or overflow because the input value is u32.
+    pub const fn from_secs(secs: u32) -> Self {
+        Self((secs as u64) * (FREQ as u64))
+    }
+
+    /// Creates a `Duration` from the specified number of milliseconds.
+    ///
+    /// Cannot panic or overflow because the input value is u32.
+    pub const fn from_millis(millis: u32) -> Self {
+        Self((millis as u64) * (FREQ as u64) / 1_000)
+    }
+
+    /// Creates a `Duration` from the specified number of microseconds.
+    ///
+    /// Cannot panic or overflow because the input value is u32.
+    pub const fn from_micros(micros: u32) -> Self {
+        Self((micros as u64) * (FREQ as u64) / 1_000_000)
+    }
+
+    /// Creates a `Duration` from the specified number of nanoseconds.
+    ///
+    /// Cannot panic or overflow because the input value is u32.
+    pub const fn from_nanos(nanos: u32) -> Self {
+        Self((nanos as u64) * (FREQ as u64) / 1_000_000_000)
+    }
+
+    /// Creates a `Duration` from the specified number of seconds.
+    ///
+    /// Returns `None` if the result would overflow.
+    pub const fn from_secs_checked(secs: u64) -> Option<Self> {
+        match secs.checked_mul(FREQ as u64) {
+            Some(val) => Some(Self(val)),
+            None => None,
+        }
+    }
+
+    /// Creates a `Duration` from the specified number of milliseconds.
+    ///
+    /// Returns `None` if the result would overflow.
+    pub const fn from_millis_checked(millis: u64) -> Option<Self> {
+        match (millis as u128).checked_mul(FREQ as u128) {
+            Some(val) => Self::from_u128_checked(val / 1000),
+            None => None,
+        }
+    }
+
+    /// Creates a `Duration` from the specified number of microseconds.
+    ///
+    /// Returns `None` if the result would overflow.
+    pub const fn from_micros_checked(micros: u64) -> Option<Self> {
+        match (micros as u128).checked_mul(FREQ as u128) {
+            Some(val) => Self::from_u128_checked(val / 1_000_000),
+            None => None,
+        }
+    }
+
+    /// Creates a `Duration` from the specified number of nanoseconds.
+    ///
+    /// Returns `None` if the result would overflow.
+    pub const fn from_nanos_checked(nanos: u64) -> Option<Self> {
+        match (nanos as u128).checked_mul(FREQ as u128) {
+            Some(val) => Self::from_u128_checked(val / 1_000_000_000),
+            None => None,
+        }
+    }
+
+    const fn from_u128_checked(val: u128) -> Option<Self> {
+        if val <= u64::MAX as u128 {
+            Some(Self(val as u64))
+        } else {
+            None
+        }
+    }
+}
 impl<const FREQ: u32> Add<Instant<FREQ>> for Duration<FREQ> {
     type Output = Instant<FREQ>;
 
@@ -162,6 +239,15 @@ pub fn Milliseconds(val: u64) -> Milliseconds {
     Duration(val)
 }
 
+/// Represents a duration of time, measured in seconds.
+///
+/// This is a convenience type alias for `Duration<1>`.
+pub type Seconds = Duration<1>;
+#[allow(non_snake_case)]
+pub fn Seconds(val: u64) -> Seconds {
+    Duration(val)
+}
+
 #[cfg(test)]
 mod test {
     use ufmt::uWrite;
@@ -210,5 +296,163 @@ mod test {
         assert_eq!("9999.999999", to_string(instant(9999999999)));
         assert_eq!("10000.000000", to_string(instant(10000000000)));
         assert_eq!("99999.999999", to_string(instant(99999999999)));
+    }
+
+    // generate test case for the new function on Duration
+    #[test]
+    #[rustfmt::skip]
+    fn test_duration_from_checked() {
+        // Test from_secs_checked
+
+        assert_eq!(Nanoseconds::from_secs_checked(1), Some(Nanoseconds(1_000_000_000)));
+        assert_eq!(Nanoseconds::from_secs_checked(42), Some(Nanoseconds(42_000_000_000)));
+        assert_eq!(Nanoseconds::from_secs_checked(u64::MAX / 1_000_000_000), Some(Nanoseconds(18446744073000000000)));
+        assert_eq!(Nanoseconds::from_secs_checked(u64::MAX / 1_000_000_000 + 1), None);
+        assert_eq!(Nanoseconds::from_secs_checked(u64::MAX), None);
+
+        assert_eq!(Microseconds::from_secs_checked(1), Some(Microseconds(1_000_000)));
+        assert_eq!(Microseconds::from_secs_checked(42), Some(Microseconds(42_000_000)));
+        assert_eq!(Microseconds::from_secs_checked(u64::MAX / 1_000_000), Some(Microseconds(18446744073709000000)));
+        assert_eq!(Microseconds::from_secs_checked(u64::MAX / 1_000_000 + 1), None);
+        assert_eq!(Microseconds::from_secs_checked(u64::MAX), None);
+
+        assert_eq!(Milliseconds::from_secs_checked(1), Some(Milliseconds(1_000)));
+        assert_eq!(Milliseconds::from_secs_checked(42), Some(Milliseconds(42_000)));
+        assert_eq!(Milliseconds::from_secs_checked(u64::MAX / 1_000), Some(Milliseconds(18446744073709551000)));
+        assert_eq!(Milliseconds::from_secs_checked(u64::MAX / 1_000 + 1), None);
+        assert_eq!(Milliseconds::from_secs_checked(u64::MAX), None);
+
+        assert_eq!(Seconds::from_secs_checked(1), Some(Seconds(1)));
+        assert_eq!(Seconds::from_secs_checked(42), Some(Seconds(42)));
+        assert_eq!(Seconds::from_secs_checked(u64::MAX), Some(Seconds(u64::MAX)));
+
+        // Test from_millis_checked
+        assert_eq!(Nanoseconds::from_millis_checked(1), Some(Nanoseconds(1_000_000)));
+        assert_eq!(Nanoseconds::from_millis_checked(42), Some(Nanoseconds(42_000_000)));
+        assert_eq!(Nanoseconds::from_millis_checked(u64::MAX / 1_000_000), Some(Nanoseconds(18446744073709000000)));
+        assert_eq!(Nanoseconds::from_millis_checked(u64::MAX / 1_000_000 + 1), None);
+        assert_eq!(Nanoseconds::from_millis_checked(u64::MAX), None);
+
+        assert_eq!(Microseconds::from_millis_checked(1), Some(Microseconds(1_000)));
+        assert_eq!(Microseconds::from_millis_checked(42), Some(Microseconds(42_000)));
+        assert_eq!(Microseconds::from_millis_checked(u64::MAX / 1_000), Some(Microseconds(18446744073709551000)));
+        assert_eq!(Microseconds::from_millis_checked(u64::MAX / 1_000 + 1), None);
+        assert_eq!(Microseconds::from_millis_checked(u64::MAX), None);
+
+        assert_eq!(Milliseconds::from_millis_checked(1), Some(Milliseconds(1)));
+        assert_eq!(Milliseconds::from_millis_checked(42), Some(Milliseconds(42)));
+        assert_eq!(Milliseconds::from_millis_checked(u64::MAX), Some(Milliseconds(u64::MAX)));
+
+        assert_eq!(Seconds::from_millis_checked(1000), Some(Seconds(1)));
+        assert_eq!(Seconds::from_millis_checked(42000), Some(Seconds(42)));
+        assert_eq!(Seconds::from_millis_checked(u64::MAX), Some(Seconds(u64::MAX / 1000)));
+
+        // test from_micros_checked
+        assert_eq!(Nanoseconds::from_micros_checked(1), Some(Nanoseconds(1_000)));
+        assert_eq!(Nanoseconds::from_micros_checked(42), Some(Nanoseconds(42_000)));
+        assert_eq!(Nanoseconds::from_micros_checked(u64::MAX / 1_000), Some(Nanoseconds(18446744073709551000)));
+        assert_eq!(Nanoseconds::from_micros_checked(u64::MAX / 1_000 + 1), None);
+        assert_eq!(Nanoseconds::from_micros_checked(u64::MAX), None);
+
+        assert_eq!(Microseconds::from_micros_checked(1), Some(Microseconds(1)));
+        assert_eq!(Microseconds::from_micros_checked(42), Some(Microseconds(42)));
+        assert_eq!(Microseconds::from_micros_checked(u64::MAX), Some(Microseconds(u64::MAX)));
+
+        assert_eq!(Milliseconds::from_micros_checked(1000), Some(Milliseconds(1)));
+        assert_eq!(Milliseconds::from_micros_checked(42000), Some(Milliseconds(42)));
+        assert_eq!(Milliseconds::from_micros_checked(u64::MAX), Some(Milliseconds(u64::MAX / 1000)));
+
+        assert_eq!(Seconds::from_micros_checked(1_000_000), Some(Seconds(1)));
+        assert_eq!(Seconds::from_micros_checked(42_000_000), Some(Seconds(42)));
+        assert_eq!(Seconds::from_micros_checked(u64::MAX), Some(Seconds(u64::MAX / 1_000_000)));
+
+        // test from_nanos_checked
+        assert_eq!(Nanoseconds::from_nanos_checked(1), Some(Nanoseconds(1)));
+        assert_eq!(Nanoseconds::from_nanos_checked(42), Some(Nanoseconds(42)));
+        assert_eq!(Nanoseconds::from_nanos_checked(u64::MAX), Some(Nanoseconds(u64::MAX)));
+
+        assert_eq!(Microseconds::from_nanos_checked(1000), Some(Microseconds(1)));
+        assert_eq!(Microseconds::from_nanos_checked(42000), Some(Microseconds(42)));
+        assert_eq!(Microseconds::from_nanos_checked(u64::MAX), Some(Microseconds(u64::MAX / 1000)));
+
+        assert_eq!(Milliseconds::from_nanos_checked(1_000_000), Some(Milliseconds(1)));
+        assert_eq!(Milliseconds::from_nanos_checked(42_000_000), Some(Milliseconds(42)));
+        assert_eq!(Milliseconds::from_nanos_checked(u64::MAX), Some(Milliseconds(u64::MAX / 1_000_000)));
+
+        assert_eq!(Seconds::from_nanos_checked(1_000_000_000), Some(Seconds(1)));
+        assert_eq!(Seconds::from_nanos_checked(42_000_000_000), Some(Seconds(42)));
+        assert_eq!(Seconds::from_nanos_checked(u64::MAX), Some(Seconds(u64::MAX / 1_000_000_000)));
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn test_duration_from() {
+        // Test from_secs
+        assert_eq!(Nanoseconds::from_secs(1), Nanoseconds(1_000_000_000));
+        assert_eq!(Nanoseconds::from_secs(42), Nanoseconds(42_000_000_000));
+        assert_eq!(Nanoseconds::from_secs(0xffff_ffff_u32), Nanoseconds(4294967295000000000));
+
+        assert_eq!(Microseconds::from_secs(1), Microseconds(1_000_000));
+        assert_eq!(Microseconds::from_secs(42), Microseconds(42_000_000));
+        assert_eq!(Microseconds::from_secs(0xffff_ffff_u32), Microseconds(4294967295000000));
+
+        assert_eq!(Milliseconds::from_secs(1), Milliseconds(1_000));
+        assert_eq!(Milliseconds::from_secs(42), Milliseconds(42_000));
+        assert_eq!(Milliseconds::from_secs(0xffff_ffff_u32), Milliseconds(4294967295000));
+
+        assert_eq!(Seconds::from_secs(1), Seconds(1));
+        assert_eq!(Seconds::from_secs(42), Seconds(42));
+        assert_eq!(Seconds::from_secs(0xffff_ffff_u32), Seconds(0xffff_ffff));
+
+        // Test from_millis
+        assert_eq!(Nanoseconds::from_millis(1), Nanoseconds(1_000_000));
+        assert_eq!(Nanoseconds::from_millis(42), Nanoseconds(42_000_000));
+        assert_eq!(Nanoseconds::from_millis(0xffff_ffff_u32), Nanoseconds(4294967295000000));
+
+        assert_eq!(Microseconds::from_millis(1), Microseconds(1_000));
+        assert_eq!(Microseconds::from_millis(42), Microseconds(42_000));
+        assert_eq!(Microseconds::from_millis(0xffff_ffff_u32), Microseconds(4294967295000));
+
+        assert_eq!(Milliseconds::from_millis(1), Milliseconds(1));
+        assert_eq!(Milliseconds::from_millis(42), Milliseconds(42));
+        assert_eq!(Milliseconds::from_millis(0xffff_ffff_u32), Milliseconds(0xffff_ffff));
+
+        assert_eq!(Seconds::from_millis(1000), Seconds(1));
+        assert_eq!(Seconds::from_millis(42000), Seconds(42));
+        assert_eq!(Seconds::from_millis(0xffff_ffff_u32), Seconds(4_294_967));
+
+        // Test from_micros
+        assert_eq!(Nanoseconds::from_micros(1), Nanoseconds(1_000));
+        assert_eq!(Nanoseconds::from_micros(42), Nanoseconds(42_000));
+        assert_eq!(Nanoseconds::from_micros(0xffff_ffff_u32), Nanoseconds(4294967295000));
+
+        assert_eq!(Microseconds::from_micros(1), Microseconds(1));
+        assert_eq!(Microseconds::from_micros(42), Microseconds(42));
+        assert_eq!(Microseconds::from_micros(0xffff_ffff_u32), Microseconds(0xffff_ffff));
+
+        assert_eq!(Milliseconds::from_micros(1000), Milliseconds(1));
+        assert_eq!(Milliseconds::from_micros(42000), Milliseconds(42));
+        assert_eq!(Milliseconds::from_micros(0xffff_ffff_u32), Milliseconds(4_294_967));
+
+        assert_eq!(Seconds::from_micros(1_000_000), Seconds(1));
+        assert_eq!(Seconds::from_micros(42_000_000), Seconds(42));
+        assert_eq!(Seconds::from_micros(0xffff_ffff_u32), Seconds(4_294));
+
+        // Test from_nanos
+        assert_eq!(Nanoseconds::from_nanos(1), Nanoseconds(1));
+        assert_eq!(Nanoseconds::from_nanos(42), Nanoseconds(42));
+        assert_eq!(Nanoseconds::from_nanos(0xffff_ffff_u32), Nanoseconds(0xffff_ffff));
+
+        assert_eq!(Microseconds::from_nanos(1000), Microseconds(1));
+        assert_eq!(Microseconds::from_nanos(42000), Microseconds(42));
+        assert_eq!(Microseconds::from_nanos(0xffff_ffff_u32), Microseconds(4_294_967));
+
+        assert_eq!(Milliseconds::from_nanos(1_000_000), Milliseconds(1));
+        assert_eq!(Milliseconds::from_nanos(42_000_000), Milliseconds(42));
+        assert_eq!(Milliseconds::from_nanos(0xffff_ffff_u32), Milliseconds(4_294));
+
+        assert_eq!(Seconds::from_nanos(1_000_000_000), Seconds(1));
+        assert_eq!(Seconds::from_nanos(3_650_000_000), Seconds(3));
+        assert_eq!(Seconds::from_nanos(0xffff_ffff_u32), Seconds(4));
     }
 }
