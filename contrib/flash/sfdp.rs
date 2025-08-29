@@ -21,7 +21,7 @@ use core::mem::offset_of;
 use mutask_io::RandomRead;
 use mutask_types::error;
 use mutask_types::error::ErrorCode;
-use mutask_types::time::Duration;
+use mutask_types::time::Nanoseconds;
 use zerocopy::FromBytes;
 use zerocopy::FromZeros;
 use zerocopy::IntoBytes;
@@ -389,9 +389,9 @@ pub struct EraseTime {
     __: bool,
 }
 
-impl From<EraseTime> for Duration {
+impl From<EraseTime> for Nanoseconds {
     fn from(value: EraseTime) -> Self {
-        ((value.count() as u64) + 1) * Duration::from(value.units())
+        ((value.count() as u64) + 1) * Nanoseconds::from(value.units())
     }
 }
 
@@ -402,7 +402,7 @@ mod duration_tests {
     #[test]
     fn test_duration() {
         let et = EraseTime::from_bits(0b1000010);
-        assert_eq!(Into::<Duration>::into(et), Duration(384_000_000));
+        assert_eq!(Nanoseconds::from(et), Nanoseconds(384_000_000));
     }
 }
 
@@ -429,14 +429,13 @@ impl EraseTimeUnit {
     }
 }
 
-// TODO: Currently this assumes Duration(1) == 1ns, which might not be correct
-impl From<EraseTimeUnit> for Duration {
+impl From<EraseTimeUnit> for Nanoseconds {
     fn from(value: EraseTimeUnit) -> Self {
         match value {
-            EraseTimeUnit::_1ms => Duration(1_000_000),
-            EraseTimeUnit::_16ms => Duration(16_000_000),
-            EraseTimeUnit::_128ms => Duration(128_000_000),
-            EraseTimeUnit::_1s => Duration(1_000_000_000),
+            EraseTimeUnit::_1ms => Nanoseconds(1_000_000),
+            EraseTimeUnit::_16ms => Nanoseconds(16_000_000),
+            EraseTimeUnit::_128ms => Nanoseconds(128_000_000),
+            EraseTimeUnit::_1s => Nanoseconds(1_000_000_000),
         }
     }
 }
@@ -478,9 +477,9 @@ pub struct PageProgramTime {
     __: u8,
 }
 
-impl From<PageProgramTime> for Duration {
+impl From<PageProgramTime> for Nanoseconds {
     fn from(value: PageProgramTime) -> Self {
-        ((value.count() as u64) + 1) * Duration::from(value.units())
+        ((value.count() as u64) + 1) * Nanoseconds::from(value.units())
     }
 }
 
@@ -503,12 +502,11 @@ impl PageProgramTimeUnit {
     }
 }
 
-// TODO: Currently this assumes Duration(1) == 1ns, which might not be correct
-impl From<PageProgramTimeUnit> for Duration {
+impl From<PageProgramTimeUnit> for Nanoseconds {
     fn from(value: PageProgramTimeUnit) -> Self {
         match value {
-            PageProgramTimeUnit::_8us => Duration(8_000),
-            PageProgramTimeUnit::_64us => Duration(64_000),
+            PageProgramTimeUnit::_8us => Nanoseconds(8_000),
+            PageProgramTimeUnit::_64us => Nanoseconds(64_000),
         }
     }
 }
@@ -524,9 +522,9 @@ pub struct ByteProgramTime {
     __: u8,
 }
 
-impl From<ByteProgramTime> for Duration {
+impl From<ByteProgramTime> for Nanoseconds {
     fn from(value: ByteProgramTime) -> Self {
-        ((value.count() as u64) + 1) * Duration::from(value.unit())
+        ((value.count() as u64) + 1) * Nanoseconds::from(value.unit())
     }
 }
 
@@ -549,12 +547,11 @@ impl ByteProgramTimeUnit {
     }
 }
 
-// TODO: Currently this assumes Duration(1) == 1ns, which might not be correct
-impl From<ByteProgramTimeUnit> for Duration {
+impl From<ByteProgramTimeUnit> for Nanoseconds {
     fn from(value: ByteProgramTimeUnit) -> Self {
         match value {
-            ByteProgramTimeUnit::_1us => Duration(1_000),
-            ByteProgramTimeUnit::_8us => Duration(8_000),
+            ByteProgramTimeUnit::_1us => Nanoseconds(1_000),
+            ByteProgramTimeUnit::_8us => Nanoseconds(8_000),
         }
     }
 }
@@ -570,9 +567,9 @@ pub struct ChipEraseTime {
     __: u8,
 }
 
-impl From<ChipEraseTime> for Duration {
+impl From<ChipEraseTime> for Nanoseconds {
     fn from(value: ChipEraseTime) -> Self {
-        ((value.count() as u64) + 1) * Duration::from(value.units())
+        ((value.count() as u64) + 1) * Nanoseconds::from(value.units())
     }
 }
 
@@ -599,14 +596,13 @@ impl ChipEraseTimeUnit {
     }
 }
 
-// TODO: Currently this assumes Duration(1) == 1ns, which might not be correct
-impl From<ChipEraseTimeUnit> for Duration {
+impl From<ChipEraseTimeUnit> for Nanoseconds {
     fn from(value: ChipEraseTimeUnit) -> Self {
         match value {
-            ChipEraseTimeUnit::_16ms => Duration(16_000_000),
-            ChipEraseTimeUnit::_256ms => Duration(256_000_000),
-            ChipEraseTimeUnit::_4s => Duration(4_000_000_000),
-            ChipEraseTimeUnit::_64s => Duration(64_000_000_000),
+            ChipEraseTimeUnit::_16ms => Nanoseconds(16_000_000),
+            ChipEraseTimeUnit::_256ms => Nanoseconds(256_000_000),
+            ChipEraseTimeUnit::_4s => Nanoseconds(4_000_000_000),
+            ChipEraseTimeUnit::_64s => Nanoseconds(64_000_000_000),
         }
     }
 }
@@ -668,9 +664,9 @@ pub struct Interval64us {
     __: u8,
 }
 
-impl From<Interval64us> for Duration {
+impl From<Interval64us> for Nanoseconds {
     fn from(value: Interval64us) -> Self {
-        (value.counts_64ms() as u64) * Duration(64_000_000)
+        (value.counts_64ms() as u64) * Nanoseconds(64_000_000)
     }
 }
 
@@ -710,14 +706,13 @@ impl DurationEnumAUnit {
     }
 }
 
-// TODO: Currently this assumes Duration(1) == 1ns, which might not be correct
-impl From<DurationEnumAUnit> for Duration {
+impl From<DurationEnumAUnit> for Nanoseconds {
     fn from(value: DurationEnumAUnit) -> Self {
         match value {
-            DurationEnumAUnit::_128ns => Duration(128),
-            DurationEnumAUnit::_1us => Duration(1_000),
-            DurationEnumAUnit::_8us => Duration(8_000),
-            DurationEnumAUnit::_64us => Duration(64_000),
+            DurationEnumAUnit::_128ns => Nanoseconds(128),
+            DurationEnumAUnit::_1us => Nanoseconds(1_000),
+            DurationEnumAUnit::_8us => Nanoseconds(8_000),
+            DurationEnumAUnit::_64us => Nanoseconds(64_000),
         }
     }
 }
