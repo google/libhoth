@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use core::ops::Add;
+use core::ops::Div;
 use core::ops::Mul;
 use core::ops::Sub;
 
@@ -168,6 +169,17 @@ impl<const FREQ: u32> Duration<FREQ> {
         }
     }
 
+    /// Creates a `Duration` representing the period of a given frequency,
+    /// rounding to the closest representation.
+    ///
+    /// Returns `None` if the result would overflow or if `freq` is zero.
+    pub const fn period_from_freq(freq: u64) -> Option<Self> {
+        match rounded_div64(FREQ as u64, freq) {
+            Some(val) => Some(Self(val)),
+            None => None,
+        }
+    }
+
     const fn from_u128_checked(val: u128) -> Option<Self> {
         if val <= u64::MAX as u128 {
             Some(Self(val as u64))
@@ -204,6 +216,14 @@ impl<const FREQ: u32> Mul<u64> for Duration<FREQ> {
         Duration(self.0.wrapping_mul(rhs))
     }
 }
+impl<const FREQ: u32> Div<u64> for Duration<FREQ> {
+    type Output = Self;
+
+    fn div(self, rhs: u64) -> Self::Output {
+        Self(self.0 / rhs)
+    }
+}
+
 impl<const FREQ: u32> Mul<Duration<FREQ>> for u64 {
     type Output = Duration<FREQ>;
 
@@ -297,6 +317,17 @@ impl<const FREQ: u32> Duration32<FREQ> {
         }
     }
 
+    /// Creates a `Duration` representing the period of a given frequency,
+    /// rounding to the closest representation.
+    ///
+    /// Returns `None` if the result would overflow or if `freq` is zero.
+    pub const fn period_from_freq(freq: u32) -> Option<Self> {
+        match rounded_div32(FREQ, freq) {
+            Some(val) => Some(Self(val)),
+            None => None,
+        }
+    }
+
     const fn from_u64_checked(val: u64) -> Option<Self> {
         if val <= u32::MAX as u64 {
             Some(Self(val as u32))
@@ -333,10 +364,46 @@ impl<const FREQ: u32> Mul<Duration32<FREQ>> for u32 {
         Duration32(rhs.0.wrapping_mul(self))
     }
 }
+impl<const FREQ: u32> Div<u32> for Duration32<FREQ> {
+    type Output = Self;
+
+    fn div(self, rhs: u32) -> Self::Output {
+        Self(self.0 / rhs)
+    }
+}
+
 impl<const FREQ: u32> From<Duration32<FREQ>> for Duration<FREQ> {
     fn from(value: Duration32<FREQ>) -> Self {
         Self(u64::from(value.0))
     }
+}
+
+#[inline(always)]
+const fn rounded_div64(a: u64, b: u64) -> Option<u64> {
+    let Some(mut result) = a.checked_div(b) else {
+        return None;
+    };
+    let Some(rem) = a.checked_rem(b) else {
+        return None;
+    };
+    if (rem as u128) * 2 >= (b as u128) {
+        result += 1;
+    }
+    Some(result)
+}
+
+#[inline(always)]
+const fn rounded_div32(a: u32, b: u32) -> Option<u32> {
+    let Some(mut result) = a.checked_div(b) else {
+        return None;
+    };
+    let Some(rem) = a.checked_rem(b) else {
+        return None;
+    };
+    if (rem as u64 * 2) >= (b as u64) {
+        result += 1;
+    }
+    Some(result)
 }
 
 /// Represents a duration of time, measured in seconds.
@@ -439,6 +506,10 @@ mod test {
         assert_eq!(Seconds(10) * 5, Seconds(50));
         assert_eq!(5 * Seconds(10), Seconds(50));
         assert_eq!(Seconds(u64::MAX) * 2, Seconds(u64::MAX - 1)); // Wrapping mul
+
+        // Division
+        assert_eq!(Seconds(10) / 5, Seconds(2));
+        assert_eq!(Seconds(11) / 3, Seconds(3));
     }
 
     // generate test case for the new function on Duration
@@ -525,6 +596,16 @@ mod test {
         assert_eq!(Seconds::from_nanos_checked(1_000_000_000), Some(Seconds(1)));
         assert_eq!(Seconds::from_nanos_checked(42_000_000_000), Some(Seconds(42)));
         assert_eq!(Seconds::from_nanos_checked(u64::MAX), Some(Seconds(u64::MAX / 1_000_000_000)));
+
+        // Test period_from_freq
+        assert_eq!(Nanoseconds::period_from_freq(24_000_000), Some(Nanoseconds(42)));
+        assert_eq!(Nanoseconds::period_from_freq(24_100_000), Some(Nanoseconds(41)));
+        assert_eq!(Nanoseconds::period_from_freq(1_000_000_000), Some(Nanoseconds(1)));
+        assert_eq!(Nanoseconds::period_from_freq(1), Some(Nanoseconds(1_000_000_000)));
+        assert_eq!(Nanoseconds::period_from_freq(0), None);
+
+        assert_eq!(Microseconds::period_from_freq(24_000), Some(Microseconds(42)));
+        assert_eq!(Milliseconds::period_from_freq(24), Some(Milliseconds(42)));
     }
 
     #[test]
@@ -614,6 +695,10 @@ mod test {
         assert_eq!(5 * Seconds32(10), Seconds32(50));
         assert_eq!(Seconds32(u32::MAX) * 2, Seconds32(0xffff_fffe)); // Wrapping mul
 
+        // Division
+        assert_eq!(Seconds32(10) / 5, Seconds32(2));
+        assert_eq!(Seconds32(11) / 3, Seconds32(3));
+
         // Conversion
         assert_eq!(Seconds::from(Seconds32(10)), Seconds(10));
         assert_eq!(Nanoseconds::from(Nanoseconds32(100)), Nanoseconds(100));
@@ -697,5 +782,107 @@ mod test {
 
         assert_eq!(Seconds32::from_nanos_checked(1_000_000_000), Some(Seconds32(1)));
         assert_eq!(Seconds32::from_nanos_checked(u32::MAX), Some(Seconds32(u32::MAX / 1_000_000_000)));
+
+        // Test period_from_freq
+        assert_eq!(Nanoseconds32::period_from_freq(24_000_000), Some(Nanoseconds32(42)));
+        assert_eq!(Nanoseconds32::period_from_freq(24_100_000), Some(Nanoseconds32(41)));
+        assert_eq!(Nanoseconds32::period_from_freq(1_000_000_000), Some(Nanoseconds32(1)));
+        assert_eq!(Nanoseconds32::period_from_freq(1), Some(Nanoseconds32(1_000_000_000)));
+        assert_eq!(Nanoseconds32::period_from_freq(0), None);
+
+        assert_eq!(Microseconds32::period_from_freq(24_000), Some(Microseconds32(42)));
+        assert_eq!(Milliseconds32::period_from_freq(24), Some(Milliseconds32(42)));
     }
+
+    #[test]
+    #[rustfmt::skip]
+    fn test_rounded_div32() {
+        assert_eq!(rounded_div32(0, 0), None);
+        assert_eq!(rounded_div32(1, 0), None);
+
+        assert_eq!(rounded_div32(0, 3), Some(0));
+        assert_eq!(rounded_div32(1, 3), Some(0));
+        assert_eq!(rounded_div32(2, 3), Some(1));
+        assert_eq!(rounded_div32(3, 3), Some(1));
+        assert_eq!(rounded_div32(4, 3), Some(1));
+        assert_eq!(rounded_div32(5, 3), Some(2));
+        assert_eq!(rounded_div32(6, 3), Some(2));
+        assert_eq!(rounded_div32(7, 3), Some(2));
+        assert_eq!(rounded_div32(0xffff_fffd, 3), Some(1431655764));  // actually 1431655764.33...
+        assert_eq!(rounded_div32(0xffff_fffe, 3), Some(1431655765));  // actually 1431655764.66...
+        assert_eq!(rounded_div32(0xffff_ffff, 3), Some(1431655765));  // actually 1431655765.00...
+
+        assert_eq!(rounded_div32(0, 4), Some(0));
+        assert_eq!(rounded_div32(1, 4), Some(0));
+        assert_eq!(rounded_div32(2, 4), Some(1));
+        assert_eq!(rounded_div32(3, 4), Some(1));
+        assert_eq!(rounded_div32(4, 4), Some(1));
+        assert_eq!(rounded_div32(5, 4), Some(1));
+        assert_eq!(rounded_div32(6, 4), Some(2));
+        assert_eq!(rounded_div32(7, 4), Some(2));
+        assert_eq!(rounded_div32(8, 4), Some(2));
+        assert_eq!(rounded_div32(0xffff_fffd, 4), Some(1073741823));  // actually 1073741823.25
+        assert_eq!(rounded_div32(0xffff_fffe, 4), Some(1073741824));  // actually 1073741823.5
+        assert_eq!(rounded_div32(0xffff_ffff, 4), Some(1073741824));  // actually 1073741823.75
+
+        assert_eq!(rounded_div32(0xffff_fffd, 7), Some(613566756));  // actually 613566756.14...
+        assert_eq!(rounded_div32(0xffff_fffe, 7), Some(613566756));  // actually 613566756.28...
+        assert_eq!(rounded_div32(0xffff_ffff, 7), Some(613566756));  // actually 613566756.42...
+
+        assert_eq!(rounded_div32(0xffff_fffd, 13), Some(330382099));  // actually 330382099.46...
+        assert_eq!(rounded_div32(0xffff_fffe, 13), Some(330382100));  // actually 330382099.53...
+        assert_eq!(rounded_div32(0xffff_ffff, 13), Some(330382100));  // actually 330382099.61...
+
+        assert_eq!(rounded_div32(0xffff_ffff, 0x8000_0000), Some(2));
+        assert_eq!(rounded_div32(0xffff_ffff, 0xaaaa_aaaa), Some(2));
+        assert_eq!(rounded_div32(0xffff_ffff, 0xaaaa_aaab), Some(1));
+        assert_eq!(rounded_div32(0xffff_ffff, 0xffff_ffff), Some(1));
+        assert_eq!(rounded_div32(0x7fff_ffff, 0xffff_ffff), Some(0));
+        assert_eq!(rounded_div32(0x8000_0000, 0xffff_ffff), Some(1));
+    }
+
+    #[test]
+    #[rustfmt::skip]
+    fn test_rounded_div64() {
+        assert_eq!(rounded_div64(0, 0), None);
+        assert_eq!(rounded_div64(1, 0), None);
+
+        assert_eq!(rounded_div64(0, 3), Some(0));
+        assert_eq!(rounded_div64(1, 3), Some(0));
+        assert_eq!(rounded_div64(2, 3), Some(1));
+        assert_eq!(rounded_div64(3, 3), Some(1));
+        assert_eq!(rounded_div64(4, 3), Some(1));
+        assert_eq!(rounded_div64(5, 3), Some(2));
+        assert_eq!(rounded_div64(6, 3), Some(2));
+        assert_eq!(rounded_div64(7, 3), Some(2));
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_fffd, 3), Some(6148914691236517204));  // actually 6148914691236517204.33...
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_fffe, 3), Some(6148914691236517205));  // actually 6148914691236517204.66...
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 3), Some(6148914691236517205));  // actually 6148914691236517205.00
+
+        assert_eq!(rounded_div64(0, 4), Some(0));
+        assert_eq!(rounded_div64(1, 4), Some(0));
+        assert_eq!(rounded_div64(2, 4), Some(1));
+        assert_eq!(rounded_div64(3, 4), Some(1));
+        assert_eq!(rounded_div64(4, 4), Some(1));
+        assert_eq!(rounded_div64(5, 4), Some(1));
+        assert_eq!(rounded_div64(6, 4), Some(2));
+        assert_eq!(rounded_div64(7, 4), Some(2));
+        assert_eq!(rounded_div64(8, 4), Some(2));
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_fffd, 4), Some(4611686018427387903));  // actually 4611686018427387904.25
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_fffe, 4), Some(4611686018427387904));  // actually 4611686018427387904.50
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 4), Some(4611686018427387904));  // actually 4611686018427387904.75
+
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_fffd, 7), Some(2635249153387078802));  // actually 2635249153387078801.857...
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_fffe, 7), Some(2635249153387078802));  // actually 2635249153387078802.000
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 7), Some(2635249153387078802));  // actually 2635249153387078802.142...
+
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 19), Some(970881267037344822));  // actually 970881267037344821.842...
+
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 0x8000_0000_0000_0000), Some(2));
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 0xaaaa_aaaa_aaaa_aaaa), Some(2));
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 0xaaaa_aaaa_aaaa_aaab), Some(1));
+        assert_eq!(rounded_div64(0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff), Some(1));
+        assert_eq!(rounded_div64(0x7fff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff), Some(0));
+        assert_eq!(rounded_div64(0x8000_0000_0000_0000, 0xffff_ffff_ffff_ffff), Some(1));
+     }
 }
