@@ -92,6 +92,12 @@ impl<S: SpiHost> SpiFlash<S> {
         Ok(Self::new(spi, config))
     }
 
+    pub fn reset_device(&mut self) -> Result<(), ErrorCode> {
+        self.spi.transfer_req_resp(&[OP_RESET_ENABLE], &mut [])?;
+        self.spi.transfer_req_resp(&[OP_RESET], &mut [])?;
+        Ok(())
+    }
+
     pub fn config(&self) -> &SpiFlashConfig {
         &self.config
     }
@@ -226,6 +232,8 @@ const OP_ERASE4B_4K: u8 = 0x21;
 const OP_PROGRAM: u8 = 0x02;
 const OP_PROGRAM4B: u8 = 0x12;
 const OP_SFDP_READ: u8 = 0x5a;
+const OP_RESET_ENABLE: u8 = 0x66;
+const OP_RESET: u8 = 0x99;
 
 /// A RandomRead implementation that can be used to access SFDP bytes.
 pub struct SfdpRandRead<'a, S: SpiHost> {
