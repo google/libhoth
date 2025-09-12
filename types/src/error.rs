@@ -71,6 +71,11 @@ impl From<ErrorCode> for u32 {
         value.0.get()
     }
 }
+impl From<ErrorCode> for usize {
+    fn from(value: ErrorCode) -> Self {
+        usize::try_from(u32::from(value)).unwrap()
+    }
+}
 impl uDisplay for ErrorCode {
     fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
     where
@@ -154,11 +159,14 @@ pub const USER_FAULT_REPLY_TARGET_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_con
 pub const USER_FAULT_SEND_TO_LOWER_PRIORITY: ErrorCode = ErrorCode::new_const(0x78b6_0003);
 pub const USER_FAULT_INVALID_TIMER_NOTIFICATION_MASK: ErrorCode = ErrorCode::new_const(0x78b6_0004);
 pub const USER_FAULT_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_0005);
+pub const USER_FAULT_LAUNCH_TASK_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_0006);
+pub const USER_FAULT_LAUNCH_TASK_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0007);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
 pub const USER_ERR_CANNOT_SEND_TO_SELF: ErrorCode = ErrorCode::new_const(0x78b7_0003);
 pub const USER_ERR_INVALID_EXIT_INFO_FROM_KERNEL: ErrorCode = ErrorCode::new_const(0x78b7_0004);
+pub const USER_ERR_LAUNCH_TASK_VM_BUSY: ErrorCode = ErrorCode::new_const(0x78b7_0005);
 
 pub const KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_0000);
 pub const KERN_FAULT_RECV_VM_INDEX_OUT_OF_BOUND: ErrorCode = ErrorCode::new_const(0x78b8_0001);
@@ -169,10 +177,10 @@ pub const KERN_FAULT_ECALL_RECV_RECEIVER_WRONG_MODE: ErrorCode = ErrorCode::new_
 pub const KERN_FAULT_ECALL_SEND_SENDER_WRONG_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0006);
 pub const KERN_FAULT_ECALL_SEND_RECEIVER_NOT_SCHEDULED: ErrorCode =
     ErrorCode::new_const(0x78b8_0007);
-pub const KERN_FAULT_LAUNCH_VM_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_0008);
-pub const KERN_FAULT_LAUNCH_VM_TASK_NO_VM: ErrorCode = ErrorCode::new_const(0x78b8_0009);
-pub const KERN_FAULT_LAUNCH_VM_TASK_INVALID_VM: ErrorCode = ErrorCode::new_const(0x78b8_000a);
-pub const KERN_FAULT_LAUNCH_VM_VM_BUSY: ErrorCode = ErrorCode::new_const(0x78b8_000b);
+pub const KERN_FAULT_LAUNCH_TASK_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_0008);
+pub const KERN_FAULT_LAUNCH_TASK_TASK_ALIVE: ErrorCode = ErrorCode::new_const(0x78b8_0009);
+pub const KERN_FAULT_LAUNCH_TASK_INVALID_VM: ErrorCode = ErrorCode::new_const(0x78b8_000a);
+pub const KERN_FAULT_LAUNCH_TASK_VM_BUSY: ErrorCode = ErrorCode::new_const(0x78b8_000b);
 pub const KERN_FAULT_UNEXPECTED_TRAP: ErrorCode = ErrorCode::new_const(0x78b8_000c);
 pub const KERN_FAULT_ENABLED_TIMER_INDEX_OUT_OF_BOUNDS: ErrorCode =
     ErrorCode::new_const(0x78b8_000d);
@@ -189,6 +197,8 @@ pub const KERN_FAULT_VM_STOP_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x
 pub const KERN_FAULT_VM_TASK_EXITED_RECV_VM_IN_WRONG_MODE: ErrorCode =
     ErrorCode::new_const(0x78b8_0017);
 pub const KERN_FAULT_VM_TASK_EXITED_VM_IN_WRONG_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0018);
+pub const KERN_FAULT_LAUNCH_TASK_CALLED_NO_TASK_INDEX: ErrorCode =
+    ErrorCode::new_const(0x78b8_0019);
 
 pub const IO_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x89c7);
 pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
