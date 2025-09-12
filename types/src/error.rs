@@ -156,7 +156,7 @@ pub const USER_FAULT_SEND_TO_LOWER_PRIORITY: ErrorCode = ErrorCode::new_const(0x
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
 pub const USER_ERR_CANNOT_SEND_TO_SELF: ErrorCode = ErrorCode::new_const(0x78b7_0003);
-pub const USER_ERR_INVALID_FAULT_RECORD_FROM_KERNEL: ErrorCode = ErrorCode::new_const(0x78b7_0004);
+pub const USER_ERR_INVALID_EXIT_INFO_FROM_KERNEL: ErrorCode = ErrorCode::new_const(0x78b7_0004);
 
 pub const KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_0000);
 pub const KERN_FAULT_RECV_VM_INDEX_OUT_OF_BOUND: ErrorCode = ErrorCode::new_const(0x78b8_0001);
@@ -182,6 +182,8 @@ pub const KERN_FAULT_BAD_CONFIG_IRQ_INDEX: ErrorCode = ErrorCode::new_const(0x78
 pub const KERN_FAULT_BAD_ERROR_CODE: ErrorCode = ErrorCode::new_const(0x78b8_0012);
 pub const KERN_FAULT_CHILD_FAULT_WRONG_PARENT_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0013);
 pub const KERN_FAULT_WATCHDOG_TIMEOUT: ErrorCode = ErrorCode::new_const(0x78b8_0014);
+pub const KERN_FAULT_VM_STOP_WRONG_STATE: ErrorCode = ErrorCode::new_const(0x78b8_0015);
+pub const KERN_FAULT_VM_STOP_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_0016);
 
 pub const IO_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x89c7);
 pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
