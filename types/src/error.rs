@@ -152,6 +152,7 @@ pub const USER_FAULT_UNKNOWN_OPCODE_PREFIX: ErrorPrefix = ErrorPrefix::new_const
 pub const USER_FAULT_SEND_TARGET_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0001);
 pub const USER_FAULT_REPLY_TARGET_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0002);
 pub const USER_FAULT_SEND_TO_LOWER_PRIORITY: ErrorCode = ErrorCode::new_const(0x78b6_0003);
+pub const USER_FAULT_INVALID_TIMER_NOTIFICATION_MASK: ErrorCode = ErrorCode::new_const(0x78b6_0004);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
