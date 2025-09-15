@@ -185,6 +185,9 @@ pub const KERN_FAULT_CHILD_FAULT_WRONG_PARENT_MODE: ErrorCode = ErrorCode::new_c
 pub const KERN_FAULT_WATCHDOG_TIMEOUT: ErrorCode = ErrorCode::new_const(0x78b8_0014);
 pub const KERN_FAULT_VM_STOP_WRONG_STATE: ErrorCode = ErrorCode::new_const(0x78b8_0015);
 pub const KERN_FAULT_VM_STOP_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b8_0016);
+pub const KERN_FAULT_VM_TASK_EXITED_RECV_VM_IN_WRONG_MODE: ErrorCode =
+    ErrorCode::new_const(0x78b8_0017);
+pub const KERN_FAULT_VM_TASK_EXITED_VM_IN_WRONG_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0018);
 
 pub const IO_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x89c7);
 pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
