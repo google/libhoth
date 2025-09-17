@@ -180,6 +180,22 @@ impl<const FREQ: u32> Duration<FREQ> {
         }
     }
 
+    /// Returns `None` if the result would overflow.
+    pub const fn checked_add(self, other: Self) -> Option<Self> {
+        match self.0.checked_add(other.0) {
+            Some(val) => Some(Self(val)),
+            None => None,
+        }
+    }
+
+    /// Returns `None` if the result would overflow.
+    pub const fn checked_sub(self, other: Self) -> Option<Self> {
+        match self.0.checked_sub(other.0) {
+            Some(val) => Some(Self(val)),
+            None => None,
+        }
+    }
+
     const fn from_u128_checked(val: u128) -> Option<Self> {
         if val <= u64::MAX as u128 {
             Some(Self(val as u64))
@@ -323,6 +339,22 @@ impl<const FREQ: u32> Duration32<FREQ> {
     /// Returns `None` if the result would overflow or if `freq` is zero.
     pub const fn period_from_freq(freq: u32) -> Option<Self> {
         match rounded_div32(FREQ, freq) {
+            Some(val) => Some(Self(val)),
+            None => None,
+        }
+    }
+
+    /// Returns `None` if the result would overflow.
+    pub const fn checked_add(self, other: Self) -> Option<Self> {
+        match self.0.checked_add(other.0) {
+            Some(val) => Some(Self(val)),
+            None => None,
+        }
+    }
+
+    /// Returns `None` if the result would overflow.
+    pub const fn checked_sub(self, other: Self) -> Option<Self> {
+        match self.0.checked_sub(other.0) {
             Some(val) => Some(Self(val)),
             None => None,
         }
@@ -497,10 +529,16 @@ mod test {
         // Addition
         assert_eq!(Seconds(10) + Seconds(5), Seconds(15));
         assert_eq!(Seconds(u64::MAX - 2) + Seconds(5), Seconds(2)); // Wrapping add
+        // Checked addition
+        assert_eq!(Seconds(u64::MAX).checked_add(Seconds(1)), None);
+        assert_eq!(Seconds(42).checked_add(Seconds(1)), Some(Seconds(43)));
 
         // Subtraction
         assert_eq!(Seconds(10) - Seconds(5), Seconds(5));
         assert_eq!(Seconds(2) - Seconds(5), Seconds(u64::MAX - 2)); // Wrapping sub
+        // Checked subtraction
+        assert_eq!(Seconds(1).checked_sub(Seconds(2)), None);
+        assert_eq!(Seconds(5).checked_sub(Seconds(2)), Some(Seconds(3)));
 
         // Multiplication
         assert_eq!(Seconds(10) * 5, Seconds(50));
@@ -685,10 +723,14 @@ mod test {
         // Addition
         assert_eq!(Seconds32(10) + Seconds32(5), Seconds32(15));
         assert_eq!(Seconds32(u32::MAX - 2) + Seconds32(5), Seconds32(2)); // Wrapping add
+        assert_eq!(Seconds32(u32::MAX).checked_add(Seconds32(1)), None);
+        assert_eq!(Seconds32(42).checked_add(Seconds32(1)), Some(Seconds32(43)));
 
         // Subtraction
         assert_eq!(Seconds32(10) - Seconds32(5), Seconds32(5));
         assert_eq!(Seconds32(2) - Seconds32(5), Seconds32(0xfffffffd)); // Wrapping sub
+        assert_eq!(Seconds32(2).checked_sub(Seconds32(3)), None);
+        assert_eq!(Seconds32(5).checked_sub(Seconds32(2)), Some(Seconds32(3)));
 
         // Multiplication
         assert_eq!(Seconds32(10) * 5, Seconds32(50));
