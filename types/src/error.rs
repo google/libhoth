@@ -233,6 +233,9 @@ pub const IPC_UNKNOWN_OP: ErrorCode = ErrorCode::new_const(0xae1e_0002);
 pub const IPC_RESPONSE_BAD_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0003);
 pub const IPC_BAD_REQ: ErrorCode = ErrorCode::new_const(0xae1e_0004);
 
+pub const USB_TRANSFER: ErrorPrefix = ErrorPrefix::new_const(0x5a12);
+pub const USB_TRANSFER_BUFFER_OVERFLOW: ErrorCode = USB_TRANSFER.sub_error(1);
+
 #[cfg(test)]
 mod test {
     use super::*;

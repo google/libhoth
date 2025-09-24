@@ -16,6 +16,8 @@
 
 use aligned::A4;
 use aligned::Aligned;
+use mutask_types::error::ErrorCode;
+use mutask_types::error::USB_TRANSFER_BUFFER_OVERFLOW;
 use mutask_usb_types::DescriptorInfo;
 use mutask_usb_types::DescriptorType;
 use mutask_usb_types::Request;
@@ -25,6 +27,7 @@ use mutask_usb_types::StringHandle;
 use mutask_usb_types::driver::UsbDriver;
 use mutask_usb_types::driver::UsbEvent;
 use mutask_usb_types::driver::UsbPacket;
+use zerocopy::IntoBytes;
 
 pub trait DescriptorSource {
     const DEVICE_DESC_BYTES: &'static Aligned<A4, [u8]>;
@@ -210,5 +213,203 @@ impl SimpleEp0 {
 impl Default for SimpleEp0 {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A helper struct to handle multi-packet USB transfers.
+///
+/// It accumulates incoming USB packets into an internal buffer until a short
+/// packet or a zero-length packet (ZLP) is received, indicating the end of a transfer.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Transfer<const N: usize> {
+    buffer: [u32; N],
+    word_offset: usize,
+}
+
+impl<const N: usize> Transfer<N> {
+    // TODO: ckungler - This could be a const generic if we need to support
+    // other packet sizes.
+    pub const MAX_PACKET_SIZE: usize = 64;
+
+    pub fn new() -> Self {
+        Self {
+            buffer: [0; N],
+            word_offset: 0,
+        }
+    }
+
+    /// Splices a USB packet into the buffer.
+    ///
+    /// Returns `Ok(Some(slice))` if the transfer is complete, `Ok(None)` otherwise.
+    pub fn splice(
+        &mut self,
+        packet: impl UsbPacket,
+    ) -> Result<Option<&Aligned<A4, [u8]>>, ErrorCode> {
+        const {
+            assert!(Self::MAX_PACKET_SIZE % 4 == 0);
+        }
+        let packet_len = packet.len();
+        let dest = self
+            .buffer
+            .get_mut(self.word_offset..(self.word_offset + Self::MAX_PACKET_SIZE / 4))
+            .ok_or(USB_TRANSFER_BUFFER_OVERFLOW)?;
+        packet.copy_to(dest);
+        if packet_len < Self::MAX_PACKET_SIZE {
+            let result = &self
+                .buffer
+                .as_bytes()
+                .get(..self.word_offset * 4 + packet_len)
+                .ok_or(USB_TRANSFER_BUFFER_OVERFLOW)?;
+            self.word_offset = 0;
+            // This is safe because `self.buffer` is `[u32]` which has alignment of 4.
+            Ok(Some(unsafe {
+                core::mem::transmute::<&[u8], &Aligned<A4, [u8]>>(result)
+            }))
+        } else {
+            self.word_offset += Self::MAX_PACKET_SIZE / 4;
+            Ok(None)
+        }
+    }
+}
+
+impl<const N: usize> Default for Transfer<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub mod testing {
+    use aligned::A4;
+    use aligned::Aligned;
+    use mutask_usb_types::driver::UsbPacket;
+    use zerocopy::IntoBytes;
+
+    pub struct FakeUsbPacket<'a> {
+        pub data: &'a [u8],
+        pub ep: usize,
+    }
+
+    impl UsbPacket for FakeUsbPacket<'_> {
+        fn endpoint_index(&self) -> usize {
+            self.ep
+        }
+
+        fn len(&self) -> usize {
+            self.data.len()
+        }
+
+        fn copy_to_uninit(self, _dest: &mut [core::mem::MaybeUninit<u32>]) -> &Aligned<A4, [u8]> {
+            unimplemented!()
+        }
+
+        fn copy_to(self, dest: &mut [u32]) -> &Aligned<A4, [u8]> {
+            let dest_bytes = dest.as_mut_bytes();
+            let copy_len = self.data.len().min(dest_bytes.len());
+            dest_bytes[..copy_len].copy_from_slice(&self.data[..copy_len]);
+            // This is safe because `dest` is a `&mut [u32]`, which is guaranteed to be 4-byte
+            // aligned. `dest_bytes` is a byte slice view of the same memory, so it's also
+            // 4-byte aligned. The subslice `&dest_bytes[..copy_len]` maintains this alignment.
+            unsafe { core::mem::transmute::<&[u8], &Aligned<A4, [u8]>>(&dest_bytes[..copy_len]) }
+        }
+    }
+}
+
+#[cfg(test)]
+mod splice_tests {
+    use super::testing::FakeUsbPacket;
+    use super::*;
+
+    const MAX_PACKET_SIZE: usize = Transfer::<0>::MAX_PACKET_SIZE;
+
+    #[test]
+    fn test_splice_single_short_packet() {
+        let packet_data = [1, 2, 3, 4];
+        let packet = FakeUsbPacket {
+            data: &packet_data,
+            ep: 0,
+        };
+
+        let mut transfer = Transfer::<32>::new();
+        let result = transfer.splice(packet).unwrap();
+
+        assert!(result.is_some());
+        assert_eq!(result.unwrap().as_ref(), &packet_data[..]);
+    }
+
+    #[test]
+    fn test_splice_single_full_packet_then_zlp() {
+        let packet_data = [42; MAX_PACKET_SIZE];
+        let packet = FakeUsbPacket {
+            data: &packet_data,
+            ep: 0,
+        };
+
+        let mut transfer = Transfer::<32>::new();
+        let result = transfer.splice(packet).unwrap();
+
+        assert!(result.is_none());
+
+        let zlp = FakeUsbPacket { data: &[], ep: 0 };
+        let result = transfer.splice(zlp).unwrap();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap().as_ref(), &packet_data[..]);
+    }
+
+    #[test]
+    fn test_splice_multiple_packets() {
+        let packet1_data = [1; MAX_PACKET_SIZE];
+        let packet2_data = [2; MAX_PACKET_SIZE];
+        let packet3_data = [3; 32];
+
+        // Packet 1
+        let packet1 = FakeUsbPacket {
+            data: &packet1_data,
+            ep: 0,
+        };
+        let mut transfer = Transfer::<64>::new();
+        let result = transfer.splice(packet1).unwrap();
+        assert!(result.is_none());
+
+        // Packet 2
+        let packet2 = FakeUsbPacket {
+            data: &packet2_data,
+            ep: 0,
+        };
+        let result = transfer.splice(packet2).unwrap();
+        assert!(result.is_none());
+
+        // Packet 3 (short packet)
+        let packet3 = FakeUsbPacket {
+            data: &packet3_data,
+            ep: 0,
+        };
+        let result = transfer.splice(packet3).unwrap();
+        assert!(result.is_some());
+
+        let mut expected_data = [0u8; 2 * MAX_PACKET_SIZE + 32];
+        expected_data[..MAX_PACKET_SIZE].copy_from_slice(&packet1_data);
+        expected_data[MAX_PACKET_SIZE..2 * MAX_PACKET_SIZE].copy_from_slice(&packet2_data);
+        expected_data[2 * MAX_PACKET_SIZE..].copy_from_slice(&packet3_data);
+
+        assert_eq!(result.unwrap().as_ref(), &expected_data[..]);
+    }
+
+    #[test]
+    fn test_splice_buffer_overflow() {
+        let packet_data = [1; 1];
+        let packet = FakeUsbPacket {
+            data: &packet_data,
+            ep: 0,
+        };
+
+        let mut transfer = Transfer::<16>::new();
+        transfer
+            .splice(FakeUsbPacket {
+                data: &[0; MAX_PACKET_SIZE],
+                ep: 0,
+            })
+            .unwrap();
+        let result = transfer.splice(packet);
+        assert_eq!(result.err(), Some(USB_TRANSFER_BUFFER_OVERFLOW));
     }
 }
