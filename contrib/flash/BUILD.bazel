@@ -158,3 +158,22 @@ rust_test(
     name = "flash_fake_test",
     crate = ":flash_fake",
 )
+
+rust_library(
+    name = "flash_instrumentalized",
+    testonly = True,
+    srcs = ["flash_instrumentalized.rs"],
+    crate_name = "mutask_flash_instrumentalized",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flash",
+        ":flash_fake",
+        "@mutask//subtle",
+        "@mutask//types",
+    ],
+)
+
+rust_test(
+    name = "flash_instrumentalized_test",
+    crate = ":flash_instrumentalized",
+)
