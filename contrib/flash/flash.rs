@@ -21,6 +21,7 @@ use mutask_io::RandomRead;
 use mutask_subtle::PowerOf2Usize;
 use mutask_types::Blocking;
 use mutask_types::error::ErrorCode;
+use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
 
 pub trait Flash {
     /// The size (and alignment) of erase operations.
@@ -38,6 +39,15 @@ pub trait Flash {
         Self: Sized,
     {
         FlashRandomReader(self)
+    }
+
+    /// Checks if the given address and length are within the flash bounds.
+    fn check_valid_size(&self, start_addr: usize, len: usize) -> Result<(), ErrorCode> {
+        start_addr
+            .checked_add(len)
+            .filter(|&end_addr| end_addr <= self.size().get())
+            .ok_or(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)?;
+        Ok(())
     }
 }
 impl<F: Flash> Flash for &mut F {

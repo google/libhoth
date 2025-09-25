@@ -41,6 +41,28 @@ rust_library(
     ],
 )
 
+rust_library(
+    name = "flash_partition",
+    srcs = [
+        "flash_partition.rs",
+    ],
+    crate_name = "mutask_flash_partition",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flash",
+        "@mutask//subtle",
+        "@mutask//types",
+    ],
+)
+
+rust_test(
+    name = "flash_partition_test",
+    crate = ":flash_partition",
+    deps = [
+        ":flash_fake",
+    ],
+)
+
 rust_test(
     name = "flash_test",
     crate = ":flash",

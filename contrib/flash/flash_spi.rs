@@ -113,17 +113,6 @@ impl<S: SpiHost> SpiFlash<S> {
             // FIXME: Timeout?
         }
     }
-
-    #[inline(always)]
-    fn check_valid_size(&self, start_addr: usize, len: usize) -> Result<(), ErrorCode> {
-        let Some(end_addr) = start_addr.checked_add(len) else {
-            return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
-        };
-        if end_addr > self.size().get() {
-            return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
-        }
-        Ok(())
-    }
 }
 
 impl<S: SpiHost> FlashPageSize for SpiFlash<S> {

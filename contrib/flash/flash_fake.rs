@@ -25,7 +25,7 @@ use mutask_subtle::PowerOf2Usize;
 use mutask_types::error;
 use mutask_types::error::ErrorCode;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct FlashFake {
     page_size: PowerOf2Usize,
     data: Rc<RefCell<Vec<u8>>>,
