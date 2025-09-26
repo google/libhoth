@@ -16,6 +16,7 @@
 
 use aligned::A4;
 use aligned::Aligned;
+use core::mem::size_of;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::USB_TRANSFER_BUFFER_OVERFLOW;
 use mutask_usb_types::DescriptorInfo;
@@ -220,6 +221,8 @@ impl Default for SimpleEp0 {
 ///
 /// It accumulates incoming USB packets into an internal buffer until a short
 /// packet or a zero-length packet (ZLP) is received, indicating the end of a transfer.
+///
+/// `N` is the number of **words** (`u32`s) in the internal buffer and NOT bytes.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Transfer<const N: usize> {
     buffer: [u32; N],
@@ -246,19 +249,22 @@ impl<const N: usize> Transfer<N> {
         packet: impl UsbPacket,
     ) -> Result<Option<&Aligned<A4, [u8]>>, ErrorCode> {
         const {
-            assert!(Self::MAX_PACKET_SIZE % 4 == 0);
+            assert!(Self::MAX_PACKET_SIZE % size_of::<u32>() == 0);
         }
         let packet_len = packet.len();
-        let dest = self
-            .buffer
-            .get_mut(self.word_offset..(self.word_offset + Self::MAX_PACKET_SIZE / 4))
-            .ok_or(USB_TRANSFER_BUFFER_OVERFLOW)?;
+        let dest = {
+            let start = self.word_offset;
+            let end = start + packet_len.div_ceil(size_of::<u32>());
+            self.buffer
+                .get_mut(start..end)
+                .ok_or(USB_TRANSFER_BUFFER_OVERFLOW)?
+        };
         packet.copy_to(dest);
         if packet_len < Self::MAX_PACKET_SIZE {
             let result = &self
                 .buffer
                 .as_bytes()
-                .get(..self.word_offset * 4 + packet_len)
+                .get(..self.word_offset * size_of::<u32>() + packet_len)
                 .ok_or(USB_TRANSFER_BUFFER_OVERFLOW)?;
             self.word_offset = 0;
             // This is safe because `self.buffer` is `[u32]` which has alignment of 4.
@@ -266,7 +272,7 @@ impl<const N: usize> Transfer<N> {
                 core::mem::transmute::<&[u8], &Aligned<A4, [u8]>>(result)
             }))
         } else {
-            self.word_offset += Self::MAX_PACKET_SIZE / 4;
+            self.word_offset += Self::MAX_PACKET_SIZE / size_of::<u32>();
             Ok(None)
         }
     }
@@ -411,5 +417,34 @@ mod splice_tests {
             .unwrap();
         let result = transfer.splice(packet);
         assert_eq!(result.err(), Some(USB_TRANSFER_BUFFER_OVERFLOW));
+    }
+
+    #[test]
+    fn test_full_capacity_with_full_packets_then_partial_packet() {
+        const PARTIAL_SIZE: usize = 16;
+        const FULL1_DATA: &[u8] = &[0xaa; MAX_PACKET_SIZE];
+        const FULL2_DATA: &[u8] = &[0xbb; MAX_PACKET_SIZE];
+        const PARTIAL_DATA: &[u8] = &[0xcc; PARTIAL_SIZE];
+        const RECEIVE_BUFFER_WORDS: usize =
+            (FULL1_DATA.len() + FULL2_DATA.len() + PARTIAL_DATA.len()) / size_of::<u32>();
+        let full1 = FakeUsbPacket {
+            data: FULL1_DATA,
+            ep: 0,
+        };
+        let full2 = FakeUsbPacket {
+            data: FULL2_DATA,
+            ep: 0,
+        };
+        let partial = FakeUsbPacket {
+            data: PARTIAL_DATA,
+            ep: 0,
+        };
+        let mut transfer = Transfer::<RECEIVE_BUFFER_WORDS>::new();
+        assert!(transfer.splice(full1).unwrap().is_none());
+        assert!(transfer.splice(full2).unwrap().is_none());
+        let buffer = transfer.splice(partial).unwrap().unwrap().as_ref();
+        assert_eq!(&buffer[..MAX_PACKET_SIZE], FULL1_DATA);
+        assert_eq!(&buffer[MAX_PACKET_SIZE..2 * MAX_PACKET_SIZE], FULL2_DATA);
+        assert_eq!(&buffer[2 * MAX_PACKET_SIZE..], PARTIAL_DATA);
     }
 }
