@@ -118,8 +118,7 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver,
     }
     fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
         self.driver.start_erase_page(start_addr)?;
-        self.blocking.wait_for_notification();
-        self.driver.complete_op()
+        self.wait_complete()
     }
     fn program(&mut self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
         assert!(
@@ -134,12 +133,25 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver,
                 TDriver::PROGRAM_WINDOW_SIZE - (addr & window_mask),
             )];
             self.driver.start_program(addr, chunk)?;
-            self.blocking.wait_for_notification();
-            self.driver.complete_op()?;
+            self.wait_complete()?;
             data = &data[chunk.len()..];
             addr += chunk.len();
         }
         Ok(())
+    }
+}
+impl<TDriver: FlashDriver, TBlocking: Blocking> BlockingFlash<TDriver, TBlocking> {
+    fn wait_complete(&mut self) -> Result<(), ErrorCode> {
+        loop {
+            self.blocking.wait_for_notification();
+            if !self.driver.is_busy() {
+                break;
+            }
+            // It's possible we were woken by a old notification pending in the
+            // task's notification mask; if the peripheral is still busy, go to
+            // sleep until the next notification.
+        }
+        self.driver.complete_op()
     }
 }
 
@@ -166,12 +178,16 @@ mod test {
     pub struct FakeFlashDriver {
         pub data: Vec<u8>,
         pub check_err_result: Result<(), ErrorCode>,
+
+        /// The number of times is_busy() should return true
+        pub busy_count: u32,
     }
     impl FakeFlashDriver {
         pub fn new(data: Vec<u8>) -> Self {
             Self {
                 data,
                 check_err_result: Ok(()),
+                busy_count: 0,
             }
         }
     }
@@ -216,7 +232,12 @@ mod test {
             Ok(())
         }
         fn is_busy(&mut self) -> bool {
-            false
+            if self.busy_count > 0 {
+                self.busy_count -= 1;
+                true
+            } else {
+                false
+            }
         }
         fn complete_op(&mut self) -> Result<(), ErrorCode> {
             self.check_err_result
@@ -328,6 +349,33 @@ mod test {
             blocking: FakeBlocking(),
         };
 
+        flash
+            .program(0x3c, &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15])
+            .unwrap();
+        assert_eq!(
+            flash.driver.data[0x38..0x44],
+            [
+                0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xff, 0xff
+            ]
+        );
+
+        flash.program(0x40, &[0x24, 0x25]).unwrap();
+        assert_eq!(
+            flash.driver.data[0x38..0x44],
+            [
+                0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x04, 0x05, 0xff, 0xff
+            ]
+        );
+    }
+
+    #[test]
+    pub fn test_program_spurious_wakeup() {
+        let mut flash = BlockingFlash {
+            driver: FakeFlashDriver::new(vec![0xff; 8192]),
+            blocking: FakeBlocking(),
+        };
+
+        flash.driver.busy_count = 2;
         flash
             .program(0x3c, &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15])
             .unwrap();
