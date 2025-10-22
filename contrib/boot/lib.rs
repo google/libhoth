@@ -23,15 +23,16 @@ use zerocopy_derive::IntoBytes;
 #[derive(Eq, PartialEq, FromBytes, Immutable, IntoBytes)]
 pub struct ResetReason {
     pub power_on_reset: bool,
-    pub brownout: bool,
+    pub low_power_exit: bool,
     pub software: bool,
     __: bool,
     pub watchdog: bool,
     pub glitch: bool,
     pub hw_alert: bool,
     pub debugger: bool,
+    pub brownout: bool,
 
-    #[bits(24)]
+    #[bits(23)]
     __: (),
 }
 
@@ -44,8 +45,8 @@ impl ufmt::uDebug for ResetReason {
         if self.power_on_reset() {
             f.write_str("power_on_reset,")?;
         }
-        if self.brownout() {
-            f.write_str("brownout,")?;
+        if self.low_power_exit() {
+            f.write_str("low_power_exit,")?;
         }
         if self.software() {
             f.write_str("software,")?;
@@ -61,6 +62,9 @@ impl ufmt::uDebug for ResetReason {
         }
         if self.debugger() {
             f.write_str("debugger,")?;
+        }
+        if self.brownout() {
+            f.write_str("brownout,")?;
         }
         f.write_str("]")
     }
