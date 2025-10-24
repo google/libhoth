@@ -290,6 +290,7 @@ pub mod testing {
     use mutask_usb_types::driver::UsbPacket;
     use zerocopy::IntoBytes;
 
+    #[derive(Debug)]
     pub struct FakeUsbPacket<'a> {
         pub data: &'a [u8],
         pub ep: usize,
