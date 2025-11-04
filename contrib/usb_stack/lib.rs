@@ -44,6 +44,13 @@ pub struct SimpleEp0 {
     new_address: Option<u8>,
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum UsbActionRun {
+    NoOp,
+    HasMoreData,
+    Done,
+}
+
 pub enum UsbAction<'a> {
     None,
     TransferIn {
@@ -86,9 +93,10 @@ impl<'a> UsbAction<'a> {
             _ => *self = new_action,
         }
     }
-    pub fn run<TDriver: UsbDriver>(&mut self, driver: &mut TDriver) {
+
+    pub fn run<TDriver: UsbDriver>(&mut self, driver: &mut TDriver) -> UsbActionRun {
         match self {
-            Self::None => {}
+            Self::None => return UsbActionRun::NoOp,
             Self::TransferIn {
                 endpoint,
                 data,
@@ -101,7 +109,7 @@ impl<'a> UsbAction<'a> {
                 if bytes_transferred < data.len() && (bytes_transferred & 3) == 0 {
                     // We're not done yet...
                     *data = &data[bytes_transferred..];
-                    return;
+                    return UsbActionRun::HasMoreData;
                 }
             }
             Self::SetAddress { new_address } => driver.set_address(*new_address),
@@ -110,7 +118,8 @@ impl<'a> UsbAction<'a> {
                 driver.stall_out(*endpoint, true);
             }
         }
-        *self = UsbAction::None
+        *self = UsbAction::None;
+        UsbActionRun::Done
     }
 }
 
