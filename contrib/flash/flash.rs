@@ -30,11 +30,11 @@ pub trait Flash {
     fn page_size(&self) -> PowerOf2Usize;
 
     fn size(&self) -> NonZero<usize>;
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
-    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
+    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode>;
+    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
 
-    fn random_reader(&mut self) -> impl RandomRead
+    fn random_reader(&self) -> impl RandomRead
     where
         Self: Sized,
     {
@@ -50,7 +50,7 @@ pub trait Flash {
         Ok(())
     }
 }
-impl<F: Flash> Flash for &mut F {
+impl<F: Flash> Flash for &F {
     #[inline(always)]
     fn page_size(&self) -> PowerOf2Usize {
         (**self).page_size()
@@ -60,15 +60,15 @@ impl<F: Flash> Flash for &mut F {
         (**self).size()
     }
     #[inline(always)]
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         (**self).read(start_addr, buf)
     }
     #[inline(always)]
-    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
         (**self).program(start_addr, data)
     }
     #[inline(always)]
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
         (**self).erase_page(start_addr)
     }
 }
@@ -97,7 +97,7 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver,
     fn size(&self) -> NonZero<usize> {
         self.driver.size()
     }
-    fn read(&mut self, start_addr: usize, mut buf: &mut [u8]) -> Result<(), ErrorCode> {
+    fn read(&self, start_addr: usize, mut buf: &mut [u8]) -> Result<(), ErrorCode> {
         let mut addr = start_addr;
         let align_skip_len = addr & (TDriver::READ_ALIGNMENT - 1);
         if (align_skip_len) != 0 {
@@ -116,11 +116,11 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver,
         }
         Ok(())
     }
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
         self.driver.start_erase_page(start_addr)?;
         self.wait_complete()
     }
-    fn program(&mut self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
         assert!(
             TDriver::PROGRAM_WINDOW_SIZE.count_ones() == 1,
             "TDriver::PROGRAM_WINDOW_SIZE must be a power of 2"
@@ -141,7 +141,7 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver,
     }
 }
 impl<TDriver: FlashDriver, TBlocking: Blocking> BlockingFlash<TDriver, TBlocking> {
-    fn wait_complete(&mut self) -> Result<(), ErrorCode> {
+    fn wait_complete(&self) -> Result<(), ErrorCode> {
         loop {
             self.blocking.wait_for_notification();
             if !self.driver.is_busy() {
@@ -155,7 +155,7 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> BlockingFlash<TDriver, TBlocking
     }
 }
 
-struct FlashRandomReader<'a, F: Flash>(&'a mut F);
+struct FlashRandomReader<'a, F: Flash>(&'a F);
 impl<F: Flash> RandomRead for FlashRandomReader<'_, F> {
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         self.0.read(start_addr, buf)
@@ -168,6 +168,8 @@ impl<F: Flash> RandomRead for FlashRandomReader<'_, F> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use core::cell::Cell;
+    use core::cell::RefCell;
 
     pub struct FakeBlocking();
     impl Blocking for FakeBlocking {
@@ -176,18 +178,18 @@ mod test {
 
     #[derive(Clone)]
     pub struct FakeFlashDriver {
-        pub data: Vec<u8>,
+        pub data: RefCell<Vec<u8>>,
         pub check_err_result: Result<(), ErrorCode>,
 
         /// The number of times is_busy() should return true
-        pub busy_count: u32,
+        pub busy_count: Cell<u32>,
     }
     impl FakeFlashDriver {
         pub fn new(data: Vec<u8>) -> Self {
             Self {
-                data,
+                data: RefCell::new(data),
                 check_err_result: Ok(()),
-                busy_count: 0,
+                busy_count: Cell::new(0),
             }
         }
     }
@@ -199,47 +201,50 @@ mod test {
         const PROGRAM_ALIGNMENT: usize = 8;
 
         fn size(&self) -> NonZero<usize> {
-            NonZero::new(self.data.len()).unwrap()
+            NonZero::new(self.data.borrow().len()).unwrap()
         }
-        fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
-            assert!(start_addr.checked_add(buf.len()).unwrap() <= self.data.len());
+        fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+            let data = self.data.borrow();
+            assert!(start_addr.checked_add(buf.len()).unwrap() <= data.len());
             assert!(buf.len() <= Self::MAX_READ_SIZE);
             assert!(start_addr % Self::READ_ALIGNMENT == 0);
-            buf.copy_from_slice(&self.data[start_addr..][..buf.len()]);
+            buf.copy_from_slice(&data[start_addr..][..buf.len()]);
             Ok(())
         }
-        fn start_erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
-            assert!(start_addr.checked_add(Self::PAGE_SIZE).unwrap() <= self.data.len());
+        fn start_erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
+            let mut data = self.data.borrow_mut();
+            assert!(start_addr.checked_add(Self::PAGE_SIZE).unwrap() <= data.len());
             assert!(start_addr % Self::PAGE_SIZE == 0);
-            self.data[start_addr..][..Self::PAGE_SIZE].fill(0xff);
+            data[start_addr..][..Self::PAGE_SIZE].fill(0xff);
             Ok(())
         }
-        fn start_program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
-            assert!(start_addr.checked_add(data.len()).unwrap() <= self.data.len());
+        fn start_program(&self, start_addr: usize, program_data: &[u8]) -> Result<(), ErrorCode> {
+            let mut data = self.data.borrow_mut();
+            assert!(start_addr.checked_add(program_data.len()).unwrap() <= data.len());
             assert!(
-                data.len() <= Self::PROGRAM_WINDOW_SIZE,
+                program_data.len() <= Self::PROGRAM_WINDOW_SIZE,
                 "Program window violation"
             );
-            let end_addr = start_addr.wrapping_add(data.len());
+            let end_addr = start_addr.wrapping_add(program_data.len());
             assert!(
                 start_addr / Self::PROGRAM_WINDOW_SIZE
                     == (end_addr - 1) / Self::PROGRAM_WINDOW_SIZE,
                 "Program window violation"
             );
-            for (dest, src) in self.data[start_addr..end_addr].iter_mut().zip(data) {
+            for (dest, src) in data[start_addr..end_addr].iter_mut().zip(program_data) {
                 *dest &= *src;
             }
             Ok(())
         }
-        fn is_busy(&mut self) -> bool {
-            if self.busy_count > 0 {
-                self.busy_count -= 1;
+        fn is_busy(&self) -> bool {
+            if self.busy_count.get() > 0 {
+                self.busy_count.update(|c| c - 1);
                 true
             } else {
                 false
             }
         }
-        fn complete_op(&mut self) -> Result<(), ErrorCode> {
+        fn complete_op(&self) -> Result<(), ErrorCode> {
             self.check_err_result
         }
     }
@@ -247,28 +252,28 @@ mod test {
     #[test]
     #[should_panic(expected = "Program window violation")]
     pub fn test_fake_flash_program_window_violation_0() {
-        let mut flash_driver = FakeFlashDriver::new((0..255).collect());
+        let flash_driver = FakeFlashDriver::new((0..255).collect());
         flash_driver.start_program(0x3c, &[0x42; 5]).unwrap();
     }
 
     #[test]
     #[should_panic(expected = "Program window violation")]
     pub fn test_fake_flash_program_window_violation_1() {
-        let mut flash_driver = FakeFlashDriver::new((0..255).collect());
+        let flash_driver = FakeFlashDriver::new((0..255).collect());
         flash_driver.start_program(0x0, &[0; 68]).unwrap();
     }
 
     #[test]
     pub fn test_fake_flash_full_program_window() {
-        let mut flash_driver = FakeFlashDriver::new((0..255).collect());
+        let flash_driver = FakeFlashDriver::new((0..255).collect());
         flash_driver.start_program(0x40, &[0; 0x40]).unwrap();
-        assert_eq!(flash_driver.data[0x40..0x80], [0; 0x40]);
+        assert_eq!(flash_driver.data.borrow()[0x40..0x80], [0; 0x40]);
     }
 
     #[test]
     pub fn test_size() {
         let flash_driver = FakeFlashDriver::new((0..255).collect());
-        let mut flash = BlockingFlash {
+        let flash = BlockingFlash {
             driver: flash_driver,
             blocking: FakeBlocking(),
         };
@@ -281,7 +286,7 @@ mod test {
     pub fn test_read() {
         let flash_driver = FakeFlashDriver::new((0..255).collect());
 
-        let mut flash = BlockingFlash {
+        let flash = BlockingFlash {
             driver: flash_driver,
             blocking: FakeBlocking(),
         };
@@ -313,38 +318,38 @@ mod test {
         for i in 0..32 {
             let mut buf = [0_u8; 32];
             flash.read(0, &mut buf[..i]).unwrap();
-            assert_eq!(&buf[..i], &flash.driver.data[..i]);
+            assert_eq!(&buf[..i], &flash.driver.data.borrow()[..i]);
         }
 
         for i in 0..32 {
             let mut buf = [0_u8; 32];
             flash.read(32 - i, &mut buf[..i]).unwrap();
-            assert_eq!(&buf[..i], &flash.driver.data[32 - i..32]);
+            assert_eq!(&buf[..i], &flash.driver.data.borrow()[32 - i..32]);
         }
     }
 
     #[test]
     pub fn test_erase() {
-        let mut flash = BlockingFlash {
+        let flash = BlockingFlash {
             driver: FakeFlashDriver::new(vec![0x42; 0x4000]),
             blocking: FakeBlocking(),
         };
         flash.erase_page(0x0800).unwrap();
-        assert_eq!(flash.driver.data[0x0000..0x0800], [0x42; 0x0800]);
-        assert_eq!(flash.driver.data[0x0800..0x1000], [0xff; 0x0800]);
-        assert_eq!(flash.driver.data[0x1000..0x4000], [0x42; 0x3000]);
+        assert_eq!(flash.driver.data.borrow()[0x0000..0x0800], [0x42; 0x0800]);
+        assert_eq!(flash.driver.data.borrow()[0x0800..0x1000], [0xff; 0x0800]);
+        assert_eq!(flash.driver.data.borrow()[0x1000..0x4000], [0x42; 0x3000]);
 
         flash.erase_page(0x3000).unwrap();
-        assert_eq!(flash.driver.data[0x0000..0x0800], [0x42; 0x0800]);
-        assert_eq!(flash.driver.data[0x0800..0x1000], [0xff; 0x0800]);
-        assert_eq!(flash.driver.data[0x1000..0x3000], [0x42; 0x2000]);
-        assert_eq!(flash.driver.data[0x3000..0x3800], [0xff; 0x0800]);
-        assert_eq!(flash.driver.data[0x3800..0x4000], [0x42; 0x0800]);
+        assert_eq!(flash.driver.data.borrow()[0x0000..0x0800], [0x42; 0x0800]);
+        assert_eq!(flash.driver.data.borrow()[0x0800..0x1000], [0xff; 0x0800]);
+        assert_eq!(flash.driver.data.borrow()[0x1000..0x3000], [0x42; 0x2000]);
+        assert_eq!(flash.driver.data.borrow()[0x3000..0x3800], [0xff; 0x0800]);
+        assert_eq!(flash.driver.data.borrow()[0x3800..0x4000], [0x42; 0x0800]);
     }
 
     #[test]
     pub fn test_program() {
-        let mut flash = BlockingFlash {
+        let flash = BlockingFlash {
             driver: FakeFlashDriver::new(vec![0xff; 8192]),
             blocking: FakeBlocking(),
         };
@@ -353,7 +358,7 @@ mod test {
             .program(0x3c, &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15])
             .unwrap();
         assert_eq!(
-            flash.driver.data[0x38..0x44],
+            flash.driver.data.borrow()[0x38..0x44],
             [
                 0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xff, 0xff
             ]
@@ -361,7 +366,7 @@ mod test {
 
         flash.program(0x40, &[0x24, 0x25]).unwrap();
         assert_eq!(
-            flash.driver.data[0x38..0x44],
+            flash.driver.data.borrow()[0x38..0x44],
             [
                 0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x04, 0x05, 0xff, 0xff
             ]
@@ -370,17 +375,17 @@ mod test {
 
     #[test]
     pub fn test_program_spurious_wakeup() {
-        let mut flash = BlockingFlash {
-            driver: FakeFlashDriver::new(vec![0xff; 8192]),
+        let flash_driver = FakeFlashDriver::new(vec![0xff; 8192]);
+        flash_driver.busy_count.set(2);
+        let flash = BlockingFlash {
+            driver: flash_driver,
             blocking: FakeBlocking(),
         };
-
-        flash.driver.busy_count = 2;
         flash
             .program(0x3c, &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15])
             .unwrap();
         assert_eq!(
-            flash.driver.data[0x38..0x44],
+            flash.driver.data.borrow()[0x38..0x44],
             [
                 0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0xff, 0xff
             ]
@@ -388,7 +393,7 @@ mod test {
 
         flash.program(0x40, &[0x24, 0x25]).unwrap();
         assert_eq!(
-            flash.driver.data[0x38..0x44],
+            flash.driver.data.borrow()[0x38..0x44],
             [
                 0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x04, 0x05, 0xff, 0xff
             ]

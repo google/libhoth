@@ -44,13 +44,13 @@ pub trait FlashDriver {
     fn size(&self) -> NonZero<usize>;
 
     /// Read `buf.len()` bytes from `start_addr`.
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
 
     /// Start erasing `[Self::PAGE_SIZE]` bytes at `start_addr`. `start_addr`
     /// MUST be aligned with [`Self::PAGE_SIZE`]. After calling this function,
     /// the user MUST call [`Self::complete_op`] before calling `read()`,
     /// `start_program()`, or `start_erase_page()`.
-    fn start_erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode>;
+    fn start_erase_page(&self, start_addr: usize) -> Result<(), ErrorCode>;
 
     /// Start programming data at start_address. The region between
     /// `start_address` and `start_address + data.len()` must not cross an
@@ -58,14 +58,14 @@ pub trait FlashDriver {
     /// `start_address` should be a multiple of PROGRAM_ALIGNMENT. After calling
     /// this function, the user MUST call [`Self::complete_op`] before calling
     /// `read()`, `start_program()`, or `start_erase_page()`.
-    fn start_program(&mut self, start_address: usize, data: &[u8]) -> Result<(), ErrorCode>;
+    fn start_program(&self, start_address: usize, data: &[u8]) -> Result<(), ErrorCode>;
 
     /// Returns true if a erase or program operation is still busy; can poll
     /// this waiting for false before calling `complete_op()`.
-    fn is_busy(&mut self) -> bool;
+    fn is_busy(&self) -> bool;
 
     /// Complete the pending operation started with `start_erase_page()` or
     /// `start_program()`. This method MUST be called before calling `read()`,
     /// `start_program()`, or `start_erase_page()`.
-    fn complete_op(&mut self) -> Result<(), ErrorCode>;
+    fn complete_op(&self) -> Result<(), ErrorCode>;
 }

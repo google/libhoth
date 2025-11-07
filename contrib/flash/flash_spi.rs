@@ -87,12 +87,12 @@ impl<S: SpiHost> SpiFlash<S> {
         Self { spi, config }
     }
 
-    pub fn new_from_sfdp_conservative(mut spi: S) -> Result<Self, ErrorCode> {
-        let config = SpiFlashConfig::from_sfdp_conservative(SfdpRandRead::new(&mut spi))?;
+    pub fn new_from_sfdp_conservative(spi: S) -> Result<Self, ErrorCode> {
+        let config = SpiFlashConfig::from_sfdp_conservative(SfdpRandRead::new(&spi))?;
         Ok(Self::new(spi, config))
     }
 
-    pub fn reset_device(&mut self) -> Result<(), ErrorCode> {
+    pub fn reset_device(&self) -> Result<(), ErrorCode> {
         self.spi.transfer_req_resp(&[OP_RESET_ENABLE], &mut [])?;
         self.spi.transfer_req_resp(&[OP_RESET], &mut [])?;
         Ok(())
@@ -102,7 +102,7 @@ impl<S: SpiHost> SpiFlash<S> {
         &self.config
     }
 
-    fn wait_for_busy_to_clear(&mut self) -> Result<(), ErrorCode> {
+    fn wait_for_busy_to_clear(&self) -> Result<(), ErrorCode> {
         let mut status = Status::new_zeroed();
         loop {
             self.spi
@@ -128,12 +128,12 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
     }
 
     fn read(
-        &mut self,
+        &self,
         start_addr: usize,
         buf: &mut [u8],
     ) -> Result<(), mutask_types::error::ErrorCode> {
         read_common(
-            &mut self.spi,
+            &self.spi,
             start_addr,
             buf,
             self.config.read_opcode,
@@ -141,7 +141,7 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
             self.config.size.get(),
         )
     }
-    fn program(&mut self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
         // A single program transaction must not span 256-byte pages; writes
         // the span multiple pages must be split into multiple chunks.
         const PROGRAM_PAGE_LEN: usize = 256;
@@ -176,7 +176,7 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
         }
         Ok(())
     }
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
         if start_addr % Self::PAGE_SIZE != 0 {
             return Err(FLASH_GENERIC_BAD_ALIGNMENT);
         }
@@ -226,10 +226,10 @@ const OP_RESET: u8 = 0x99;
 
 /// A RandomRead implementation that can be used to access SFDP bytes.
 pub struct SfdpRandRead<'a, S: SpiHost> {
-    spi: &'a mut S,
+    spi: &'a S,
 }
 impl<'a, S: SpiHost> SfdpRandRead<'a, S> {
-    pub fn new(spi: &'a mut S) -> Self {
+    pub fn new(spi: &'a S) -> Self {
         Self { spi }
     }
 }
@@ -251,7 +251,7 @@ impl<S: SpiHost> RandomRead for SfdpRandRead<'_, S> {
 }
 
 fn read_common(
-    spi: &mut impl SpiHost,
+    spi: &impl SpiHost,
     start_addr: usize,
     buf: &mut [u8],
     opcode: u8,
@@ -389,7 +389,7 @@ mod test {
     fn test_size_8mb() {
         let mut fake_spi = FakeSpiHost::new();
         preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * 1024 * 1024));
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
         assert_eq!(8 * 1024 * 1024, flash.size().get());
         assert_eq!(8 * 1024 * 1024, flash.random_reader().size());
     }
@@ -397,7 +397,7 @@ mod test {
     fn test_size_128mb() {
         let mut fake_spi = FakeSpiHost::new();
         preprogram_sfdp(&mut fake_spi, gen_sfdp(128 * 1024 * 1024));
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
         assert_eq!(128 * 1024 * 1024, flash.size().get());
         assert_eq!(128 * 1024 * 1024, flash.random_reader().size());
     }
@@ -409,7 +409,7 @@ mod test {
         preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * 1024 * 1024));
         fake_spi
             .preprogram_data_response((&[0x03, 0x12, 0x34, 0x56]).into(), b"Hello World!".into());
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
         let mut buf = [0x55_u8; 12];
         flash.read(0x12_3456, &mut buf).unwrap();
         assert_eq!(&buf, b"Hello World!");
@@ -432,7 +432,7 @@ mod test {
             .preprogram_data_response((&[0x13, 0x01, 0x23, 0x45, 0x67]).into(), b"World".into());
         fake_spi
             .preprogram_data_response((&[0x13, 0x00, 0x12, 0x34, 0x56]).into(), b"Hello".into());
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
         let mut buf = [0x55_u8; 5];
         flash.read(0x0012_3456, &mut buf).unwrap();
         assert_eq!(&buf, b"Hello");
@@ -451,7 +451,7 @@ mod test {
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x01]).into());
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x00]).into());
 
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
         flash.erase_page(0xba_1000).unwrap();
         assert_eq!(
             &fake_spi.log()[fake_spi.log().len() - 5..],
@@ -503,7 +503,7 @@ mod test {
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x03]).into());
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x00]).into());
 
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
         flash.erase_page(0x1a5e_b000).unwrap();
         assert_eq!(
             &fake_spi.log()[fake_spi.log().len() - 4..],
@@ -549,7 +549,7 @@ mod test {
         fake_spi.preprogram_data_response((&[0x20, 0x7f, 0xf0, 0x00]).into(), (&[]).into());
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x00]).into());
 
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
         flash.erase_page(8 * 1024 * 1024 - 4096).unwrap();
         assert_eq!(
             &fake_spi.log()[fake_spi.log().len() - 3..],
@@ -595,7 +595,7 @@ mod test {
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x01]).into());
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x00]).into());
 
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
         flash.program(0x74_1140, &[0xba, 0x5e, 0xba, 0x11]).unwrap();
         assert_eq!(
             &fake_spi.log()[fake_spi.log().len() - 4..],
@@ -637,7 +637,7 @@ mod test {
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x01]).into());
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x00]).into());
 
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
         flash
             .program(0x0274_1140, &[0xba, 0x5e, 0xba, 0x11])
             .unwrap();
@@ -677,7 +677,7 @@ mod test {
         fake_spi.preprogram_data_response((&[0x02, 0x7f, 0xff, 0xff, 0x42]).into(), (&[]).into());
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x00]).into());
 
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
         flash.program(0x7f_ffff, &[0x42]).unwrap();
         assert_eq!(
             &fake_spi.log()[fake_spi.log().len() - 3..],
@@ -723,7 +723,7 @@ mod test {
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x01]).into());
         fake_spi.preprogram_data_response((&[0x05]).into(), (&[0x00]).into());
 
-        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
         flash.program(0x74_11fd, &[0xba, 0x5e, 0xba, 0x11]).unwrap();
         assert_eq!(
             &fake_spi.log()[fake_spi.log().len() - 8..],

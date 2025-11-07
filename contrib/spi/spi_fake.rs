@@ -52,7 +52,7 @@ impl<'a> FakeSpiHost<'a> {
     /// Adds a programmed response to the fake device. If the SPI request
     /// matches `prefix`, then `response` will be received after `prefix.len()`
     /// zeroes.
-    pub fn preprogram_data_response(&mut self, prefix: Cow<'a, [u8]>, response: Cow<'a, [u8]>) {
+    pub fn preprogram_data_response(&self, prefix: Cow<'a, [u8]>, response: Cow<'a, [u8]>) {
         self.response_programs.borrow_mut().push(ResponseProgram {
             prefix,
             response: Response::Data(response),
@@ -60,7 +60,7 @@ impl<'a> FakeSpiHost<'a> {
     }
     /// Adds a programmed error response to the fake device. If the SPI request
     /// matches `prefix`, then the supplied error will be returned.
-    pub fn preprogram_error_response(&mut self, prefix: Cow<'a, [u8]>, err: ErrorCode) {
+    pub fn preprogram_error_response(&self, prefix: Cow<'a, [u8]>, err: ErrorCode) {
         self.response_programs.borrow_mut().push(ResponseProgram {
             prefix,
             response: Response::Error(err),
@@ -76,7 +76,7 @@ impl Default for FakeSpiHost<'_> {
     }
 }
 impl SpiHost for FakeSpiHost<'_> {
-    fn transfer_req_resp(&mut self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode> {
+    fn transfer_req_resp(&self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode> {
         let mut response_programs = self.response_programs.borrow_mut();
         let Some(response_index) = response_programs
             .iter()
@@ -123,7 +123,7 @@ mod test {
     #[test]
     #[should_panic(expected = "Unexpected SPI transaction")]
     fn test_no_expectations() {
-        let mut spi = FakeSpiHost::new();
+        let spi = FakeSpiHost::new();
         let mut resp = [0x55; 4];
         spi.transfer_req_resp(b"hi", &mut resp).unwrap();
     }
@@ -131,7 +131,7 @@ mod test {
     #[test]
     #[should_panic(expected = "Unexpected SPI transaction")]
     fn test_no_matching_expectations() {
-        let mut spi = FakeSpiHost::new();
+        let spi = FakeSpiHost::new();
         let mut resp = [0x55; 4];
         spi.preprogram_data_response(b"hola".into(), "adiós".as_bytes().into());
         spi.transfer_req_resp(b"hi", &mut resp).unwrap();
@@ -139,7 +139,7 @@ mod test {
 
     #[test]
     fn test_matching_expectations_exact_req_len() {
-        let mut spi = FakeSpiHost::new();
+        let spi = FakeSpiHost::new();
         let mut resp = [0x55; 7];
         spi.preprogram_data_response(b"hola".into(), "adiós".as_bytes().into());
         spi.preprogram_data_response(b"hi".into(), "goodbye".as_bytes().into());
@@ -167,7 +167,7 @@ mod test {
 
     #[test]
     fn test_matching_expectations_nonexact_req_len() {
-        let mut spi = FakeSpiHost::new();
+        let spi = FakeSpiHost::new();
         let spi_clone = spi.clone();
         let mut resp = [0x55; 6];
         spi.preprogram_data_response(b"hi".into(), "goodbye".as_bytes().into());
@@ -185,7 +185,7 @@ mod test {
 
     #[test]
     fn test_matching_expectations_error() {
-        let mut spi = FakeSpiHost::new();
+        let spi = FakeSpiHost::new();
         let mut resp = [0x55; 6];
         spi.preprogram_error_response(b"hi".into(), error::FLASH_GENERIC_BUSY);
         assert_eq!(
@@ -199,7 +199,7 @@ mod test {
         expected = "Expected transaction with prefix [68, 69] to return 7 bytes, but a response of len 6 was requested"
     )]
     fn test_wrong_response_size() {
-        let mut spi = FakeSpiHost::new();
+        let spi = FakeSpiHost::new();
         let mut resp = [0x55; 6];
         spi.preprogram_data_response(b"hola".into(), "adiós".as_bytes().into());
         spi.preprogram_data_response(b"hi".into(), "goodbye".as_bytes().into());

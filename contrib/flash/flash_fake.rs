@@ -49,7 +49,7 @@ impl FlashFake {
     }
 
     fn data_mut_slice(
-        &mut self,
+        &self,
         start_addr: usize,
         len: usize,
     ) -> Result<impl DerefMut<Target = [u8]> + use<'_>, ErrorCode> {
@@ -71,7 +71,7 @@ impl Flash for FlashFake {
     fn page_size(&self) -> PowerOf2Usize {
         self.page_size
     }
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
         if start_addr % self.page_size.get() != 0 {
             return Err(error::FLASH_GENERIC_ERASE_INVALID_ADDR);
         }
@@ -79,14 +79,14 @@ impl Flash for FlashFake {
             .fill(0xff);
         Ok(())
     }
-    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
         let mut dest = self.data_mut_slice(start_addr, data.len())?;
         for (d, s) in dest.iter_mut().zip(data.iter()) {
             *d &= *s;
         }
         Ok(())
     }
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         buf.copy_from_slice(&self.data_mut_slice(start_addr, buf.len())?);
         Ok(())
     }
@@ -98,7 +98,7 @@ mod test {
 
     #[test]
     fn test_basics() {
-        let mut flash = FlashFake::new(8, 4);
+        let flash = FlashFake::new(8, 4);
         let clone = flash.clone();
         let mut buf = [0_u8; 8];
         flash.read(0, &mut buf).unwrap();
@@ -141,7 +141,7 @@ mod test {
 
     #[test]
     fn test_errors() {
-        let mut flash = FlashFake::new(8, 4);
+        let flash = FlashFake::new(8, 4);
 
         assert_eq!(
             flash.erase_page(1),

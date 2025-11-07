@@ -22,5 +22,5 @@ pub trait SpiHost {
     /// will be transmitted followed by zeroes. The first `req.len()` bytes of
     /// received data will be ignored, and then rest of the received data will
     /// be written to `resp`.
-    fn transfer_req_resp(&mut self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode>;
+    fn transfer_req_resp(&self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode>;
 }

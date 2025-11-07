@@ -26,7 +26,7 @@ use mutask_types::error::FLASH_GENERIC_INVALID_SIZE;
 /// This struct wraps a `Flash` implementation and presents a view of a sub-region of it.
 #[derive(Debug)]
 pub struct FlashPartition<'a, T: Flash> {
-    flash: &'a mut T, // TODO: Switch to &'a T
+    flash: &'a T,
     start_address: usize,
     size_in_bytes: NonZero<usize>,
 }
@@ -45,7 +45,7 @@ impl<'a, T: Flash> FlashPartition<'a, T> {
     /// A `Result` containing the new `FlashPartition` or an `ErrorCode` if the
     /// partition is invalid (e.g., extends beyond the end of the flash device).
     pub fn new(
-        flash: &'a mut T,
+        flash: &'a T,
         start_address: usize,
         size_in_bytes: usize,
     ) -> Result<Self, ErrorCode> {
@@ -81,7 +81,7 @@ impl<'a, T: Flash> Flash for FlashPartition<'a, T> {
         self.size_in_bytes
     }
 
-    fn erase_page(&mut self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
         let page_size = self.page_size().get();
         if start_addr % page_size != 0 {
             return Err(FLASH_GENERIC_ERASE_INVALID_ADDR);
@@ -91,12 +91,12 @@ impl<'a, T: Flash> Flash for FlashPartition<'a, T> {
         self.flash.erase_page(self.start_address + start_addr)
     }
 
-    fn program(&mut self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
         self.check_valid_size(start_addr, data.len())?;
         self.flash.program(self.start_address + start_addr, data)
     }
 
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         self.check_valid_size(start_addr, buf.len())?;
         self.flash.read(self.start_address + start_addr, buf)
     }
@@ -111,49 +111,49 @@ mod test {
 
     #[test]
     fn test_new_ok() {
-        let mut flash = FlashFake::new(1024, 256);
-        let partition = FlashPartition::new(&mut flash, 256, 512).unwrap();
+        let flash = FlashFake::new(1024, 256);
+        let partition = FlashPartition::new(&flash, 256, 512).unwrap();
         assert_eq!(partition.size().get(), 512);
     }
 
     #[test]
     fn test_new_err_zero_size() {
-        let mut flash = FlashFake::new(1024, 256);
-        let err = FlashPartition::new(&mut flash, 256, 0).unwrap_err();
+        let flash = FlashFake::new(1024, 256);
+        let err = FlashPartition::new(&flash, 256, 0).unwrap_err();
         assert_eq!(err, FLASH_GENERIC_INVALID_SIZE);
     }
 
     #[test]
     fn test_new_err_too_large() {
-        let mut flash = FlashFake::new(1024, 256);
+        let flash = FlashFake::new(1024, 256);
         // Starts at addr 256, size 768 bytes. 256 + 768 = 1024. OK.
-        FlashPartition::new(&mut flash, 256, 768).unwrap();
+        FlashPartition::new(&flash, 256, 768).unwrap();
         // Starts at addr 256, size 1024 bytes. 256 + 1024 = 1280. Out of bounds.
-        let err = FlashPartition::new(&mut flash, 256, 1024).unwrap_err();
+        let err = FlashPartition::new(&flash, 256, 1024).unwrap_err();
         assert_eq!(err, FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
     }
 
     #[test]
     fn test_new_err_misaligned_start() {
-        let mut flash = FlashFake::new(1024, 256);
-        let err = FlashPartition::new(&mut flash, 1, 512).unwrap_err();
+        let flash = FlashFake::new(1024, 256);
+        let err = FlashPartition::new(&flash, 1, 512).unwrap_err();
         assert_eq!(err, FLASH_GENERIC_ERASE_INVALID_ADDR);
     }
 
     #[test]
     fn test_new_err_misaligned_size() {
-        let mut flash = FlashFake::new(1024, 256);
-        let err = FlashPartition::new(&mut flash, 256, 511).unwrap_err();
+        let flash = FlashFake::new(1024, 256);
+        let err = FlashPartition::new(&flash, 256, 511).unwrap_err();
         assert_eq!(err, FLASH_GENERIC_INVALID_SIZE);
     }
 
     #[test]
     fn test_read_write_erase() {
-        let mut flash = FlashFake::new(1024, 256);
+        let flash = FlashFake::new(1024, 256);
 
         // Write to the partition and read it back.
         {
-            let mut partition = FlashPartition::new(&mut flash, 256, 512).unwrap(); // Partition is at addr 256, size 512
+            let partition = FlashPartition::new(&flash, 256, 512).unwrap(); // Partition is at addr 256, size 512
             partition.program(10, &[0xaa, 0xbb]).unwrap();
 
             let mut buf = [0; 2];
@@ -171,7 +171,7 @@ mod test {
 
         // Erase a page in the partition and check it.
         {
-            let mut partition = FlashPartition::new(&mut flash, 256, 512).unwrap();
+            let partition = FlashPartition::new(&flash, 256, 512).unwrap();
             partition.erase_page(256).unwrap();
 
             let mut buf = [0; 256];
@@ -187,8 +187,8 @@ mod test {
 
     #[test]
     fn test_out_of_bounds() {
-        let mut flash = FlashFake::new(1024, 256);
-        let mut partition = FlashPartition::new(&mut flash, 256, 512).unwrap(); // size 512
+        let flash = FlashFake::new(1024, 256);
+        let partition = FlashPartition::new(&flash, 256, 512).unwrap(); // size 512
 
         // Read out of bounds
         let mut buf = [0; 1];
