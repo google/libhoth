@@ -161,12 +161,17 @@ pub const USER_FAULT_INVALID_TIMER_NOTIFICATION_MASK: ErrorCode = ErrorCode::new
 pub const USER_FAULT_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_0005);
 pub const USER_FAULT_LAUNCH_TASK_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_0006);
 pub const USER_FAULT_LAUNCH_TASK_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0007);
+pub const USER_FAULT_KILL_TASK_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_0008);
+pub const USER_FAULT_KILL_TASK_TASK_NOT_ALIVE: ErrorCode = ErrorCode::new_const(0x78b6_0009);
+pub const USER_FAULT_KILL_TASK_INVALID_ERROR: ErrorCode = ErrorCode::new_const(0x78b6_000a);
+pub const USER_FAULT_KILL_TASK_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_000b);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
 pub const USER_ERR_CANNOT_SEND_TO_SELF: ErrorCode = ErrorCode::new_const(0x78b7_0003);
 pub const USER_ERR_INVALID_EXIT_INFO_FROM_KERNEL: ErrorCode = ErrorCode::new_const(0x78b7_0004);
 pub const USER_ERR_LAUNCH_TASK_VM_BUSY: ErrorCode = ErrorCode::new_const(0x78b7_0005);
+pub const USER_ERR_IPC_TARGET_EXITED: ErrorCode = ErrorCode::new_const(0x78b7_0006);
 
 pub const KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_0000);
 pub const KERN_FAULT_RECV_VM_INDEX_OUT_OF_BOUND: ErrorCode = ErrorCode::new_const(0x78b8_0001);
