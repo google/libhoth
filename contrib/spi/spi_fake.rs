@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use mutask_spi::SpiHost;
+use mutask_spi::SpiOpts;
 use mutask_types::error::ErrorCode;
 use std::borrow::Cow;
 use std::cell::Ref;
@@ -76,6 +77,13 @@ impl Default for FakeSpiHost<'_> {
     }
 }
 impl SpiHost for FakeSpiHost<'_> {
+    fn write(&self, _req: &[u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
+        todo!();
+    }
+    fn read(&self, _resp: &mut [u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
+        todo!();
+    }
+
     fn transfer_req_resp(&self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode> {
         let mut response_programs = self.response_programs.borrow_mut();
         let Some(response_index) = response_programs
