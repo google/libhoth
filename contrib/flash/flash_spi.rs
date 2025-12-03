@@ -17,6 +17,9 @@
 use bitfield_struct::bitfield;
 use core::cmp::min;
 use core::num::NonZero;
+use mutask_sfdp::QuadEnableRequirements;
+use mutask_spi::SpiOpts;
+use mutask_spi::SpiTxnWidth;
 use mutask_subtle::PowerOf2Usize;
 use zerocopy::FromZeros;
 use zerocopy::IntoBytes;
@@ -38,14 +41,63 @@ use mutask_types::error::FLASH_GENERIC_BAD_ALIGNMENT;
 // of a transaction will need.
 const MAX_PREFIX_LEN: usize = 6;
 
-pub struct SpiFlashConfig {
-    pub read_opcode: u8,
-    pub program_opcode: u8,
-    pub erase4k_opcode: u8,
+pub struct SfCmd {
+    pub opcode: u8,
+    pub width: SpiTxnWidth,
     pub addr_mode: AddressingMode,
+}
+
+impl SfCmd {
+    const READ: Self = Self {
+        opcode: OP_READ,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_3Byte,
+    };
+    const PROGRAM: Self = Self {
+        opcode: OP_PROGRAM,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_3Byte,
+    };
+    const ERASE: Self = Self {
+        opcode: OP_ERASE_4K,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_3Byte,
+    };
+    const READ4B: Self = Self {
+        opcode: OP_READ4B,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_4Byte,
+    };
+    const PROGRAM4B: Self = Self {
+        opcode: OP_PROGRAM4B,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_4Byte,
+    };
+    const ERASE4B: Self = Self {
+        opcode: OP_ERASE4B_4K,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_4Byte,
+    };
+    const QREAD4B: Self = Self {
+        opcode: OP_QREAD4B,
+        width: SpiTxnWidth::QUAD,
+        addr_mode: AddressingMode::_4ByteWithDummy,
+    };
+    const _QPROGRAM4B: Self = Self {
+        opcode: _OP_QPROGRAM4B,
+        width: SpiTxnWidth::QUAD,
+        addr_mode: AddressingMode::_4ByteWithDummy,
+    };
+}
+
+pub struct SpiFlashConfig {
+    pub read: SfCmd,
+    pub program: SfCmd,
+    pub erase4k: SfCmd,
 
     /// The total size of the flash in bytes
     pub size: NonZero<usize>,
+    quad_enable_req: Option<QuadEnableRequirements>,
 }
 impl SpiFlashConfig {
     pub fn from_sfdp_conservative(sfdp_bytes: impl RandomRead) -> Result<Self, ErrorCode> {
@@ -57,19 +109,59 @@ impl SpiFlashConfig {
         let config = if size.get() <= (1 << 24) {
             SpiFlashConfig {
                 size,
-                addr_mode: AddressingMode::_3Byte,
-                read_opcode: OP_READ,
-                erase4k_opcode: OP_ERASE_4K,
-                program_opcode: OP_PROGRAM,
+                read: SfCmd::READ,
+                erase4k: SfCmd::ERASE,
+                program: SfCmd::PROGRAM,
+                quad_enable_req: None,
             }
         } else {
             // TODO: Check that chip supports read4b
             SpiFlashConfig {
                 size,
-                addr_mode: AddressingMode::_4Byte,
-                read_opcode: OP_READ4B,
-                erase4k_opcode: OP_ERASE4B_4K,
-                program_opcode: OP_PROGRAM4B,
+                read: SfCmd::READ4B,
+                erase4k: SfCmd::ERASE4B,
+                program: SfCmd::PROGRAM4B,
+                quad_enable_req: None,
+            }
+        };
+        Ok(config)
+    }
+
+    pub fn from_sfdp(sfdp_bytes: impl RandomRead) -> Result<Self, ErrorCode> {
+        let mut sfdp = SfdpReader::new(sfdp_bytes)?;
+        let table = sfdp.basic_flash_parameters()?;
+
+        let size = usize::try_from(table.table_jesd216().memory_density.byte_len()?).unwrap();
+        let size = NonZero::new(size).ok_or(error::FLASH_GENERIC_INVALID_SIZE)?;
+
+        let config = if size.get() <= (1 << 24) {
+            SpiFlashConfig {
+                size,
+                read: SfCmd::READ,
+                erase4k: SfCmd::ERASE,
+                program: SfCmd::PROGRAM,
+                quad_enable_req: None,
+            }
+        } else {
+            //FIXME: Also check for quad program
+            if table.table_jesd216().word1.supports_1s_1s_4s_read()
+                && let Some(jesd216a) = table.table_jesd216a()
+            {
+                SpiFlashConfig {
+                    size,
+                    read: SfCmd::QREAD4B,
+                    erase4k: SfCmd::ERASE4B,
+                    program: SfCmd::PROGRAM4B,
+                    quad_enable_req: Some(jesd216a.word15.quad_enable_requirements()),
+                }
+            } else {
+                SpiFlashConfig {
+                    size,
+                    read: SfCmd::READ4B,
+                    erase4k: SfCmd::ERASE4B,
+                    program: SfCmd::PROGRAM4B,
+                    quad_enable_req: None,
+                }
             }
         };
         Ok(config)
@@ -90,6 +182,43 @@ impl<S: SpiHost> SpiFlash<S> {
     pub fn new_from_sfdp_conservative(spi: S) -> Result<Self, ErrorCode> {
         let config = SpiFlashConfig::from_sfdp_conservative(SfdpRandRead::new(&spi))?;
         Ok(Self::new(spi, config))
+    }
+
+    pub fn new_from_sfdp(spi: S) -> Result<Self, ErrorCode> {
+        let config = SpiFlashConfig::from_sfdp(SfdpRandRead::new(&spi))?;
+        let qer = config.quad_enable_req;
+
+        let mut status = Status::new_zeroed();
+        spi.transfer_req_resp(&[OP_STATUS], status.as_mut_bytes())?;
+
+        let mut sf = Self::new(spi, config);
+
+        if status.busy() {
+            sf.wait_for_busy_to_clear()?;
+        }
+
+        if let Some(qer) = qer {
+            match qer {
+                //FIXME: Add the rest for other QSPI parts
+                //       and build a better understanding for the Quad enable bit
+                //       on some flash parts, since it is not documented very well.
+                QuadEnableRequirements::NoQeBit => {}
+                QuadEnableRequirements::QeBit6SR1 => {
+                    if !status.maybe_quad_en() {
+                        status.with_maybe_quad_en(true);
+                        sf.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
+                        sf.spi
+                            .transfer_req_resp(&[OP_WR_STATUS, status.into()], &mut [])?;
+                    }
+                }
+                _ => {
+                    // Unrecognized requirement for enabling quad-spi, defer to read4b
+                    sf.config.read = SfCmd::READ4B;
+                }
+            }
+        }
+
+        Ok(sf)
     }
 
     pub fn reset_device(&self) -> Result<(), ErrorCode> {
@@ -136,8 +265,9 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
             &self.spi,
             start_addr,
             buf,
-            self.config.read_opcode,
-            self.config.addr_mode,
+            self.config.read.opcode,
+            self.config.read.width,
+            self.config.read.addr_mode,
             self.config.size.get(),
         )
     }
@@ -156,10 +286,11 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
             self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
             let prefix_len = self
                 .config
+                .program
                 .addr_mode
                 .write_prefix(
                     <&mut [u8; MAX_PREFIX_LEN]>::try_from(&mut buf[..MAX_PREFIX_LEN]).unwrap(),
-                    self.config.program_opcode,
+                    self.config.program.opcode,
                     addr,
                 )?
                 .len();
@@ -189,10 +320,11 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
             // Confirm that the page size is indeed 4k, as we are using the erase4k opcode.
             assert!(Self::PAGE_SIZE == 4096);
         }
-        let cmd =
-            self.config
-                .addr_mode
-                .write_prefix(&mut buf, self.config.erase4k_opcode, start_addr)?;
+        let cmd = self.config.erase4k.addr_mode.write_prefix(
+            &mut buf,
+            self.config.erase4k.opcode,
+            start_addr,
+        )?;
         self.spi.transfer_req_resp(cmd, &mut [])?;
 
         self.wait_for_busy_to_clear()
@@ -208,18 +340,21 @@ pub struct Status {
     bp1: bool,
     bp2: bool,
     bp3: bool,
-    reserved6: bool,
+    maybe_quad_en: bool,
     reserved7: bool,
 }
 
 const OP_STATUS: u8 = 0x05;
 const OP_WRITE_EN: u8 = 0x06;
+const OP_WR_STATUS: u8 = 0x01;
 const OP_READ: u8 = 0x03;
 const OP_READ4B: u8 = 0x13;
+const OP_QREAD4B: u8 = 0x6C;
 const OP_ERASE_4K: u8 = 0x20;
 const OP_ERASE4B_4K: u8 = 0x21;
 const OP_PROGRAM: u8 = 0x02;
 const OP_PROGRAM4B: u8 = 0x12;
+const _OP_QPROGRAM4B: u8 = 0x34;
 const OP_SFDP_READ: u8 = 0x5a;
 const OP_RESET_ENABLE: u8 = 0x66;
 const OP_RESET: u8 = 0x99;
@@ -241,6 +376,7 @@ impl<S: SpiHost> RandomRead for SfdpRandRead<'_, S> {
             start_addr,
             buf,
             OP_SFDP_READ,
+            SpiTxnWidth::STANDARD,
             AddressingMode::_3ByteWithDummy,
             SFDP_MEM_SIZE,
         )
@@ -255,6 +391,7 @@ fn read_common(
     start_addr: usize,
     buf: &mut [u8],
     opcode: u8,
+    width: SpiTxnWidth,
     addr_size: AddressingMode,
     src_total_len: usize,
 ) -> Result<(), ErrorCode> {
@@ -266,7 +403,21 @@ fn read_common(
     }
     let mut cmd_buf = [0; MAX_PREFIX_LEN];
     let cmd_buf = addr_size.write_prefix(&mut cmd_buf, opcode, start_addr)?;
-    spi.transfer_req_resp(cmd_buf, buf)
+
+    spi.write(
+        cmd_buf,
+        &SpiOpts {
+            width: SpiTxnWidth::STANDARD,
+            hold_cs: true,
+        },
+    )?;
+    spi.read(
+        buf,
+        &SpiOpts {
+            width,
+            hold_cs: false,
+        },
+    )
 }
 
 const _: () = assert!(
@@ -355,7 +506,7 @@ mod test {
             parameter_id_lsb: 0x00,
             major_rev: 1,
             minor_rev: 0,
-            len_in_dwords: 9,
+            len_in_dwords: 23,
             ptr: U24::new(16),
             parameter_id_msb: 0xff,
         };
@@ -364,6 +515,11 @@ mod test {
         result.extend_from_slice(SFDP_PARAMETER_HEADER.as_bytes());
         let mut bpt = BasicFlashParameterTable::new_zeroed();
         bpt.table_jesd216.memory_density = MemoryDensity::from_byte_len(flash_total_len).unwrap();
+        //FIXME: Add test cases for the rest of the SFDP Quad support variations
+        bpt.table_jesd216.word1.set_supports_1s_1s_4s_read(true);
+        bpt.table_jesd216a
+            .word15
+            .set_quad_enable_requirements(QuadEnableRequirements::QeBit6SR1);
         result.extend_from_slice(bpt.as_bytes());
         result
     }
@@ -381,7 +537,7 @@ mod test {
         );
         fake_spi.preprogram_data_response(
             (&[0x5a, 0, 0, 16, 0]).into(),
-            sfdp_bytes[16..][..9 * 4].to_vec().into(),
+            sfdp_bytes[16..][..23 * 4].to_vec().into(),
         );
     }
 
@@ -433,6 +589,30 @@ mod test {
         fake_spi
             .preprogram_data_response((&[0x13, 0x00, 0x12, 0x34, 0x56]).into(), b"Hello".into());
         let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        let mut buf = [0x55_u8; 5];
+        flash.read(0x0012_3456, &mut buf).unwrap();
+        assert_eq!(&buf, b"Hello");
+        flash.read(0x0123_4567, &mut buf).unwrap();
+        assert_eq!(&buf, b"World");
+    }
+
+    #[test]
+    fn test_read_4b_qspi() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 32 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * 1024 * 1024));
+        fake_spi
+            .preprogram_data_response((&[0x6C, 0x01, 0x23, 0x45, 0x67]).into(), b"World".into());
+        fake_spi
+            .preprogram_data_response((&[0x6C, 0x00, 0x12, 0x34, 0x56]).into(), b"Hello".into());
+
+        let status = [u8::from(Status::new().with_maybe_quad_en(true))];
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&status).into());
+        let flash = SpiFlash::new_from_sfdp(fake_spi).unwrap();
+        assert_eq!(
+            flash.config.quad_enable_req,
+            Some(QuadEnableRequirements::QeBit6SR1)
+        );
         let mut buf = [0x55_u8; 5];
         flash.read(0x0012_3456, &mut buf).unwrap();
         assert_eq!(&buf, b"Hello");

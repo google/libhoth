@@ -18,6 +18,7 @@ use aligned::A4;
 use aligned::Aligned;
 use mutask_types::error::ErrorCode;
 
+#[derive(Clone, Copy)]
 pub enum SpiTxnWidth {
     STANDARD,
     DUAL,

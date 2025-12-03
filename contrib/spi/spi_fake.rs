@@ -16,6 +16,7 @@ use mutask_spi::SpiHost;
 use mutask_spi::SpiOpts;
 use mutask_types::error::ErrorCode;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cell::Ref;
 use std::cell::RefCell;
 use std::ops::Deref;
@@ -41,12 +42,14 @@ pub enum Response<'a, TError> {
 pub struct FakeSpiHost<'a> {
     log: Rc<RefCell<Vec<FakeSpiTransfer>>>,
     response_programs: Rc<RefCell<Vec<ResponseProgram<'a, ErrorCode>>>>,
+    last_program: Cell<Option<usize>>,
 }
 impl<'a> FakeSpiHost<'a> {
     pub fn new() -> Self {
         Self {
             log: Rc::new(RefCell::new(vec![])),
             response_programs: Rc::new(RefCell::new(vec![])),
+            last_program: None.into(),
         }
     }
 
@@ -77,11 +80,49 @@ impl Default for FakeSpiHost<'_> {
     }
 }
 impl SpiHost for FakeSpiHost<'_> {
-    fn write(&self, _req: &[u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
-        todo!();
+    fn write(&self, req: &[u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
+        let response_programs = self.response_programs.borrow_mut();
+        let Some(response_index) = response_programs
+            .iter()
+            .position(|resp| req.starts_with(&resp.prefix))
+        else {
+            panic!("Unexpected SPI transaction: {req:x?}")
+        };
+
+        self.last_program.set(Some(response_index));
+        Ok(())
     }
-    fn read(&self, _resp: &mut [u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
-        todo!();
+    fn read(&self, resp: &mut [u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
+        let Some(response_index) = self.last_program.get() else {
+            panic!("Read but no prefix write!");
+        };
+
+        let program = self.response_programs.borrow_mut().remove(response_index);
+        let req: &[u8] = &program.prefix;
+        match program.response {
+            Response::Data(data) => {
+                let skipped_resp_bytes = req.len() - program.prefix.len();
+                if data.len() != resp.len() + skipped_resp_bytes {
+                    panic!(
+                        "Expected transaction with prefix {:x?} to return {} bytes, but a response of len {} was requested ({} bytes skipped)",
+                        program.prefix,
+                        data.len(),
+                        resp.len(),
+                        skipped_resp_bytes
+                    )
+                }
+                resp.copy_from_slice(&data[skipped_resp_bytes..]);
+                let mut tx = vec![];
+                tx.extend_from_slice(req);
+                tx.extend(std::iter::repeat_n(0x00, resp.len()));
+
+                let mut rx = vec![0; program.prefix.len()];
+                rx.extend_from_slice(&data);
+                self.log.borrow_mut().push(FakeSpiTransfer { tx, rx });
+                Ok(())
+            }
+            Response::Error(err) => Err(err),
+        }
     }
 
     fn transfer_req_resp(&self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode> {

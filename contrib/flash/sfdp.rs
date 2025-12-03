@@ -828,7 +828,7 @@ pub struct ModeEntryMethod044 {
     __: u8,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum QuadEnableRequirements {
     NoQeBit = 0b000,
     QeBit1SR2A = 0b001,
