@@ -18,6 +18,7 @@ use core::mem;
 use core::mem::MaybeUninit;
 use core::slice;
 
+pub mod aligned_bytes;
 mod power_of_2;
 pub mod raw_slice;
 

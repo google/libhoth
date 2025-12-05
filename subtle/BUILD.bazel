@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 rust_library(
     name = "subtle",
@@ -22,11 +22,17 @@ rust_library(
     crate_name = "mutask_subtle",
     visibility = ["//visibility:public"],
     deps = [
+        "//third_party:aligned",
         "//third_party:zerocopy",
     ],
 )
 
 rust_test(
     name = "subtle-test",
+    crate = ":subtle",
+)
+
+rust_doc_test(
+    name = "subtle-doctest",
     crate = ":subtle",
 )
