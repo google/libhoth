@@ -14,6 +14,8 @@
 
 #![cfg_attr(not(test), no_std)]
 
+use aligned::A4;
+use aligned::Aligned;
 use bitfield_struct::bitfield;
 use core::cmp::min;
 use core::num::NonZero;
@@ -32,6 +34,7 @@ use mutask_flash::FlashPageSize;
 use mutask_io::RandomRead;
 use mutask_sfdp::SfdpReader;
 use mutask_spi::SpiHost;
+use mutask_spi::SpiHostExt;
 use mutask_types::error;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
@@ -331,6 +334,68 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
     }
 }
 
+impl<S: SpiHostExt> SpiFlash<S> {
+    pub fn streaming_read(
+        &self,
+        start_addr: usize,
+        len: NonZero<usize>,
+        mut f: impl FnMut(&mut Aligned<A4, [u8]>),
+    ) -> Result<(), ErrorCode> {
+        let Some(end_addr) = start_addr.checked_add(len.into()) else {
+            return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
+        };
+        if end_addr > self.size().get() {
+            return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
+        }
+
+        const CHUNK_LEN: usize = 64;
+        const {
+            assert!(CHUNK_LEN <= S::MAX_CHUNK_LEN);
+        }
+
+        let buf: &mut Aligned<A4, [u8]> = &mut Aligned([0u8; CHUNK_LEN]);
+
+        let prefix: &mut [u8; MAX_PREFIX_LEN] =
+            <&mut [u8; MAX_PREFIX_LEN]>::try_from(&mut (**buf)[..MAX_PREFIX_LEN]).unwrap();
+        let prefix =
+            self.config
+                .read
+                .addr_mode
+                .write_prefix(prefix, self.config.read.opcode, start_addr)?;
+
+        let mut opts = SpiOpts {
+            width: SpiTxnWidth::STANDARD,
+            hold_cs: true,
+        };
+
+        self.spi.write(prefix, &opts)?;
+
+        opts.width = self.config.read.width;
+
+        let mut left = len.get();
+        let mut fetch_left = len.get();
+
+        while left > 0 {
+            if fetch_left > 0 && self.spi.is_ready() {
+                let fetch_len = min(fetch_left, CHUNK_LEN);
+                if fetch_len == fetch_left {
+                    opts.hold_cs = false;
+                }
+
+                self.spi.prefetch(&opts, fetch_len)?;
+                fetch_left -= fetch_len;
+            }
+
+            let fifo_chunk = self.spi.aligned_drain_fifo(buf)?;
+            let fifo_chunk_len = fifo_chunk.len();
+            left -= fifo_chunk.len();
+            f(&mut buf[..fifo_chunk_len]);
+        }
+
+        Ok(())
+    }
+}
+
 #[bitfield(u8)]
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable)]
 pub struct Status {
@@ -594,6 +659,57 @@ mod test {
         assert_eq!(&buf, b"Hello");
         flash.read(0x0123_4567, &mut buf).unwrap();
         assert_eq!(&buf, b"World");
+    }
+
+    #[test]
+    fn test_streaming_read() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 32 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * 1024 * 1024));
+        fake_spi
+            .preprogram_data_response((&[0x13, 0x01, 0x23, 0x45, 0x67]).into(), b"World".into());
+        fake_spi
+            .preprogram_data_response((&[0x13, 0x00, 0x12, 0x34, 0x56]).into(), b"Hello".into());
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+
+        flash
+            .streaming_read(0x0012_3456, NonZero::new(5).unwrap(), |data| {
+                assert_eq!(&&**data, b"Hello");
+            })
+            .unwrap();
+
+        flash
+            .streaming_read(0x0123_4567, NonZero::new(5).unwrap(), |data| {
+                assert_eq!(&&**data, b"World");
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn test_streaming_read_chunks() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 32 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * 1024 * 1024));
+
+        let reply: Vec<u8> = std::iter::repeat([b'B', b'E', b'E', b'F'])
+            .flatten()
+            .take(200)
+            .collect();
+
+        fake_spi.preprogram_data_response(
+            (&[0x13, 0x00, 0x12, 0x34, 0x56]).into(),
+            reply.clone().into(),
+        );
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+
+        let mut expected = reply.chunks(64);
+        flash
+            .streaming_read(0x0012_3456, NonZero::new(reply.len()).unwrap(), |data| {
+                assert_eq!(expected.next().unwrap(), &**data);
+            })
+            .unwrap();
+
+        assert_eq!(expected.next(), None);
     }
 
     #[test]

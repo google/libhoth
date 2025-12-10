@@ -137,6 +137,7 @@ rust_library(
     deps = [
         ":flash",
         ":sfdp",
+        "//third_party:aligned",
         "//third_party:zerocopy",
         "@mutask//contrib/io",
         "@mutask//contrib/spi",
