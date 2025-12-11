@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 rust_library(
@@ -84,6 +85,18 @@ rust_library(
         "@mutask//subtle",
         "@mutask//types",
         "@mutask//userlib",
+    ],
+)
+
+cc_library(
+    name = "flash_ipc_c",
+    srcs = ["flash_ipc.c"],
+    hdrs = ["flash_ipc.h"],
+    include_prefix = "mutask/contrib/flash",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@mutask//error:errors_c_bindings",
+        "@mutask//userlib:lib_c",
     ],
 )
 
