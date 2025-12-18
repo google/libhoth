@@ -22,7 +22,7 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FakeSpiTransfer {
     pub tx: Vec<u8>,
     pub rx: Vec<u8>,

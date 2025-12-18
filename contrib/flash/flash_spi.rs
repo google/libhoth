@@ -205,7 +205,7 @@ impl<S: SpiHost> SpiFlash<S> {
                 QuadEnableRequirements::NoQeBit => {}
                 QuadEnableRequirements::QeBit6SR1 => {
                     if !status.maybe_quad_en() {
-                        status.with_maybe_quad_en(true);
+                        status.set_maybe_quad_en(true);
                         sf.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
                         sf.spi
                             .transfer_req_resp(&[OP_WR_STATUS, status.into()], &mut [])?;
@@ -598,26 +598,88 @@ mod test {
 
     #[test]
     fn test_read_4b_qspi() {
-        let mut fake_spi = FakeSpiHost::new();
-        // 32 MiB flash
-        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * 1024 * 1024));
-        fake_spi
-            .preprogram_data_response((&[0x6C, 0x01, 0x23, 0x45, 0x67]).into(), b"World".into());
-        fake_spi
-            .preprogram_data_response((&[0x6C, 0x00, 0x12, 0x34, 0x56]).into(), b"Hello".into());
+        enum Variant {
+            QSpiAlreadyEnabled,
+            QSpiNotEnabled,
+        }
+        fn test_impl(variant: Variant) -> Vec<FakeSpiTransfer> {
+            let mut fake_spi = FakeSpiHost::new();
+            // 32 MiB flash
+            preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * 1024 * 1024));
+            fake_spi.preprogram_data_response(
+                (&[0x6C, 0x01, 0x23, 0x45, 0x67]).into(),
+                b"World".into(),
+            );
+            fake_spi.preprogram_data_response(
+                (&[0x6C, 0x00, 0x12, 0x34, 0x56]).into(),
+                b"Hello".into(),
+            );
+            if matches!(variant, Variant::QSpiNotEnabled) {
+                // write-enable
+                fake_spi.preprogram_data_response((&[0x06]).into(), b"".into());
+                // quad-enable
+                fake_spi.preprogram_data_response((&[0x01, 0x40]).into(), b"".into());
+            }
 
-        let status = [u8::from(Status::new().with_maybe_quad_en(true))];
-        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&status).into());
-        let flash = SpiFlash::new_from_sfdp(fake_spi).unwrap();
+            let status = [u8::from(
+                Status::new().with_maybe_quad_en(matches!(variant, Variant::QSpiAlreadyEnabled)),
+            )];
+            fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&status).into());
+            let flash = SpiFlash::new_from_sfdp(fake_spi).unwrap();
+            assert_eq!(
+                flash.config.quad_enable_req,
+                Some(QuadEnableRequirements::QeBit6SR1)
+            );
+            let mut buf = [0x55_u8; 5];
+            flash.read(0x0012_3456, &mut buf).unwrap();
+            assert_eq!(&buf, b"Hello");
+            flash.read(0x0123_4567, &mut buf).unwrap();
+            assert_eq!(&buf, b"World");
+            flash.spi.log().iter().cloned().collect()
+        }
         assert_eq!(
-            flash.config.quad_enable_req,
-            Some(QuadEnableRequirements::QeBit6SR1)
+            &test_impl(Variant::QSpiAlreadyEnabled)[3..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![0x05, 0x00],
+                    rx: vec![0x00, 0x40],
+                },
+                FakeSpiTransfer {
+                    tx: vec![0x6c, 0x00, 0x12, 0x34, 0x56, 0x00, 0x00, 0x00, 0x00, 0x00],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x65, 0x6c, 0x6c, 0x6f],
+                },
+                FakeSpiTransfer {
+                    tx: vec![0x6c, 0x01, 0x23, 0x45, 0x67, 0x00, 0x00, 0x00, 0x00, 0x00],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x57, 0x6f, 0x72, 0x6c, 0x64],
+                },
+            ]
         );
-        let mut buf = [0x55_u8; 5];
-        flash.read(0x0012_3456, &mut buf).unwrap();
-        assert_eq!(&buf, b"Hello");
-        flash.read(0x0123_4567, &mut buf).unwrap();
-        assert_eq!(&buf, b"World");
+
+        assert_eq!(
+            &test_impl(Variant::QSpiNotEnabled)[3..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![0x05, 0x00],
+                    rx: vec![0x00, 0x00],
+                },
+                FakeSpiTransfer {
+                    tx: vec![0x06],
+                    rx: vec![0x00],
+                },
+                FakeSpiTransfer {
+                    tx: vec![0x01, 0x40],
+                    rx: vec![0x00, 0x00],
+                },
+                FakeSpiTransfer {
+                    tx: vec![0x6c, 0x00, 0x12, 0x34, 0x56, 0x00, 0x00, 0x00, 0x00, 0x00],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x65, 0x6c, 0x6c, 0x6f],
+                },
+                FakeSpiTransfer {
+                    tx: vec![0x6c, 0x01, 0x23, 0x45, 0x67, 0x00, 0x00, 0x00, 0x00, 0x00],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x57, 0x6f, 0x72, 0x6c, 0x64],
+                },
+            ]
+        );
     }
 
     #[test]
