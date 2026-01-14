@@ -22,6 +22,8 @@ use mutask_subtle::PowerOf2Usize;
 use mutask_types::Blocking;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
+use mutask_types::error::FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED;
+use mutask_types::error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
 
 pub trait Flash {
     /// The size (and alignment) of erase operations.
@@ -32,6 +34,22 @@ pub trait Flash {
     fn size(&self) -> NonZero<usize>;
     fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
     fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode>;
+    fn erase(&self, start_addr: usize, len: usize) -> Result<(), ErrorCode> {
+        self.check_valid_size(start_addr, len)?;
+        let page_size = self.page_size().get();
+        if start_addr % page_size != 0 {
+            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
+        }
+        if len % page_size != 0 {
+            return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED);
+        }
+        for page in (start_addr..start_addr + len).step_by(page_size) {
+            // TODO: Use 64-KiB erases when possible.
+            self.erase_page(page)?;
+        }
+        Ok(())
+    }
+
     fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
 
     fn random_reader(&self) -> impl RandomRead
@@ -397,6 +415,46 @@ mod test {
             [
                 0xff, 0xff, 0xff, 0xff, 0x10, 0x11, 0x12, 0x13, 0x04, 0x05, 0xff, 0xff
             ]
+        );
+    }
+
+    #[test]
+    pub fn test_erase_multipage() {
+        let flash = BlockingFlash {
+            driver: FakeFlashDriver::new(vec![0x42; 0x4000]),
+            blocking: FakeBlocking(),
+        };
+
+        // Erase 2 pages starting at 0x0800
+        flash.erase(0x0800, 0x1000).unwrap();
+        assert_eq!(flash.driver.data.borrow()[0x0000..0x0800], [0x42; 0x0800]);
+        assert_eq!(flash.driver.data.borrow()[0x0800..0x1800], [0xff; 0x1000]);
+        assert_eq!(flash.driver.data.borrow()[0x1800..0x4000], [0x42; 0x2800]);
+    }
+
+    #[test]
+    pub fn test_erase_errors() {
+        let flash = BlockingFlash {
+            driver: FakeFlashDriver::new(vec![0x42; 0x4000]),
+            blocking: FakeBlocking(),
+        };
+
+        // Start address not aligned
+        assert_eq!(
+            flash.erase(0x0801, 0x800),
+            Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED)
+        );
+
+        // Length not aligned
+        assert_eq!(
+            flash.erase(0x0800, 0x801),
+            Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED)
+        );
+
+        // Out of bounds
+        assert_eq!(
+            flash.erase(0x3800, 0x1000), // 0x3800 + 0x1000 = 0x4800 > 0x4000
+            Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)
         );
     }
 }
