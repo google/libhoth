@@ -13,10 +13,10 @@
 // limitations under the License.
 
 use mutask_spi::SpiHost;
+use mutask_spi::SpiHostExt;
 use mutask_spi::SpiOpts;
 use mutask_types::error::ErrorCode;
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::cell::Ref;
 use std::cell::RefCell;
 use std::ops::Deref;
@@ -38,18 +38,38 @@ pub enum Response<'a, TError> {
     Error(TError),
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct TxnState {
+    last_write: Option<Vec<u8>>,
+    drain_index: usize,
+    active: bool,
+    ready: bool,
+}
+
+impl TxnState {
+    fn new() -> Self {
+        Self {
+            last_write: None,
+            drain_index: 0,
+            active: false,
+            ready: true,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct FakeSpiHost<'a> {
     log: Rc<RefCell<Vec<FakeSpiTransfer>>>,
     response_programs: Rc<RefCell<Vec<ResponseProgram<'a, ErrorCode>>>>,
-    last_program: Cell<Option<usize>>,
+    tx_state: RefCell<TxnState>,
 }
+
 impl<'a> FakeSpiHost<'a> {
     pub fn new() -> Self {
         Self {
             log: Rc::new(RefCell::new(vec![])),
             response_programs: Rc::new(RefCell::new(vec![])),
-            last_program: None.into(),
+            tx_state: TxnState::new().into(),
         }
     }
 
@@ -81,62 +101,33 @@ impl Default for FakeSpiHost<'_> {
 }
 impl SpiHost for FakeSpiHost<'_> {
     fn write(&self, req: &[u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
-        let response_programs = self.response_programs.borrow_mut();
-        let Some(response_index) = response_programs
-            .iter()
-            .position(|resp| req.starts_with(&resp.prefix))
-        else {
-            panic!("Unexpected SPI transaction: {req:x?}")
-        };
-
-        self.last_program.set(Some(response_index));
+        self.tx_state.replace(TxnState {
+            last_write: Some(req.into()),
+            drain_index: 0,
+            active: true,
+            ready: false,
+        });
         Ok(())
     }
     fn read(&self, resp: &mut [u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
-        let Some(response_index) = self.last_program.get() else {
+        let mut tx_state = self.tx_state.borrow_mut();
+        let Some(last_write) = tx_state.last_write.take() else {
             panic!("Read but no prefix write!");
         };
 
-        let program = self.response_programs.borrow_mut().remove(response_index);
-        let req: &[u8] = &program.prefix;
-        match program.response {
-            Response::Data(data) => {
-                let skipped_resp_bytes = req.len() - program.prefix.len();
-                if data.len() != resp.len() + skipped_resp_bytes {
-                    panic!(
-                        "Expected transaction with prefix {:x?} to return {} bytes, but a response of len {} was requested ({} bytes skipped)",
-                        program.prefix,
-                        data.len(),
-                        resp.len(),
-                        skipped_resp_bytes
-                    )
-                }
-                resp.copy_from_slice(&data[skipped_resp_bytes..]);
-                let mut tx = vec![];
-                tx.extend_from_slice(req);
-                tx.extend(std::iter::repeat_n(0x00, resp.len()));
-
-                let mut rx = vec![0; program.prefix.len()];
-                rx.extend_from_slice(&data);
-                self.log.borrow_mut().push(FakeSpiTransfer { tx, rx });
-                Ok(())
-            }
-            Response::Error(err) => Err(err),
-        }
-    }
-
-    fn transfer_req_resp(&self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode> {
         let mut response_programs = self.response_programs.borrow_mut();
         let Some(response_index) = response_programs
             .iter()
-            .position(|resp| req.starts_with(&resp.prefix))
+            .position(|resp| last_write.starts_with(&resp.prefix))
         else {
-            panic!("Unexpected SPI transaction: {req:x?}")
+            panic!("Unexpected SPI transaction: {last_write:?}")
         };
+
         let program = response_programs.remove(response_index);
+
         match program.response {
             Response::Data(data) => {
-                let skipped_resp_bytes = req.len() - program.prefix.len();
+                let skipped_resp_bytes = last_write.len() - program.prefix.len();
                 if data.len() != resp.len() + skipped_resp_bytes {
                     panic!(
                         "Expected transaction with prefix {:x?} to return {} bytes, but a response of len {} was requested ({} bytes skipped)",
@@ -148,7 +139,7 @@ impl SpiHost for FakeSpiHost<'_> {
                 }
                 resp.copy_from_slice(&data[skipped_resp_bytes..]);
                 let mut tx = vec![];
-                tx.extend_from_slice(req);
+                tx.extend_from_slice(&last_write);
                 tx.extend(std::iter::repeat_n(0x00, resp.len()));
 
                 let mut rx = vec![0; program.prefix.len()];
@@ -161,9 +152,90 @@ impl SpiHost for FakeSpiHost<'_> {
     }
 }
 
+impl SpiHostExt for FakeSpiHost<'_> {
+    const MAX_CHUNK_LEN: usize = 64;
+
+    fn prefetch(&self, _opts: &SpiOpts, len: usize) -> Result<(), ErrorCode> {
+        assert!(len <= Self::MAX_CHUNK_LEN);
+
+        let mut tx_state = self.tx_state.borrow_mut();
+
+        if tx_state.last_write.is_none() {
+            panic!("prefetch but no previous write!");
+        }
+
+        tx_state.active = true;
+        tx_state.ready = false;
+        Ok(())
+    }
+
+    fn drain_fifo<'a>(&self, mut resp: &'a mut [u8]) -> Result<&'a mut [u8], ErrorCode> {
+        let mut tx_state = self.tx_state.borrow_mut();
+
+        let last_write = tx_state
+            .last_write
+            .as_ref()
+            .expect("drain_fifo but no ongoing transaction!")
+            .clone();
+        tx_state.ready = true;
+
+        let mut response_programs = self.response_programs.borrow_mut();
+        let Some(response_index) = response_programs
+            .iter()
+            .position(|resp| last_write.starts_with(&resp.prefix))
+        else {
+            panic!("Unexpected SPI transaction: {last_write:?}")
+        };
+
+        let program = response_programs.get_mut(response_index).unwrap();
+
+        match &mut program.response {
+            Response::Data(data) => {
+                if tx_state.drain_index == 0 {
+                    let skipped_resp_bytes = last_write.len() - program.prefix.len();
+                    tx_state.drain_index += skipped_resp_bytes;
+                }
+
+                let chunk = &data[tx_state.drain_index..];
+
+                if resp.len() >= chunk.len() {
+                    resp = &mut resp[..chunk.len()];
+                    resp.copy_from_slice(chunk);
+                    let mut tx = vec![];
+                    tx.extend_from_slice(&last_write);
+                    tx.extend(std::iter::repeat_n(0x00, data.len()));
+
+                    let mut rx = vec![0; program.prefix.len()];
+                    rx.extend_from_slice(data);
+                    self.log.borrow_mut().push(FakeSpiTransfer { tx, rx });
+                    response_programs.remove(response_index);
+
+                    *tx_state = TxnState::new();
+                    return Ok(resp);
+                }
+
+                // Return just a piece
+                resp.copy_from_slice(&chunk[..resp.len()]);
+                tx_state.drain_index += resp.len();
+                Ok(resp)
+            }
+            Response::Error(err) => Err(*err),
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.tx_state.borrow().active
+    }
+
+    fn is_ready(&self) -> bool {
+        self.tx_state.borrow().ready
+    }
+}
+
 #[cfg(test)]
 mod test {
     use mutask_spi::SpiHost;
+    use mutask_spi::SpiHostExt;
     use mutask_types::error;
 
     use crate::FakeSpiHost;
@@ -211,6 +283,77 @@ mod test {
                     rx: "\0\0\0\0adiós".as_bytes().into(),
                 }
             ]
+        );
+    }
+
+    #[test]
+    fn test_matching_expectations_exact_req_len_prefetch() {
+        let opts = mutask_spi::SpiOpts {
+            width: mutask_spi::SpiTxnWidth::STANDARD,
+            hold_cs: true,
+        };
+
+        let spi = FakeSpiHost::new();
+        let mut resp = [0x55; 7];
+        spi.preprogram_data_response(b"hi".into(), "goodbye".as_bytes().into());
+
+        spi.write(b"hi", &opts).unwrap();
+        spi.prefetch(&opts, resp.len()).unwrap();
+        assert!(spi.is_active());
+        assert!(!spi.is_ready());
+        let resp = spi.drain_fifo(&mut resp).unwrap();
+        assert_eq!(b"goodbye", &resp);
+        assert!(!spi.is_active());
+        assert!(spi.is_ready());
+
+        assert_eq!(
+            *spi.log(),
+            [FakeSpiTransfer {
+                tx: b"hi\0\0\0\0\0\0\0".into(),
+                rx: b"\0\0goodbye".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn test_matching_expectations_exact_req_len_multi_drain() {
+        let opts = mutask_spi::SpiOpts {
+            width: mutask_spi::SpiTxnWidth::STANDARD,
+            hold_cs: true,
+        };
+
+        let spi = FakeSpiHost::new();
+        let mut resp = [0x55; 7];
+        spi.preprogram_data_response(b"hi".into(), "goodbye".as_bytes().into());
+
+        spi.write(b"hi", &opts).unwrap();
+
+        spi.prefetch(&opts, resp.len()).unwrap();
+        assert!(!spi.is_ready());
+        assert!(spi.is_active());
+
+        spi.drain_fifo(&mut resp[0..2]).unwrap();
+        assert!(spi.is_ready());
+        assert!(spi.is_active());
+        spi.drain_fifo(&mut resp[2..4]).unwrap();
+        assert!(spi.is_ready());
+        assert!(spi.is_active());
+        spi.drain_fifo(&mut resp[4..6]).unwrap();
+        assert!(spi.is_ready());
+        assert!(spi.is_active());
+
+        spi.drain_fifo(&mut resp[6..]).unwrap();
+        assert!(!spi.is_active());
+        assert!(spi.is_ready());
+
+        assert_eq!(b"goodbye", &resp);
+
+        assert_eq!(
+            *spi.log(),
+            [FakeSpiTransfer {
+                tx: b"hi\0\0\0\0\0\0\0".into(),
+                rx: b"\0\0goodbye".into(),
+            }]
         );
     }
 
