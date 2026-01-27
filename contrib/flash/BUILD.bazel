@@ -191,3 +191,23 @@ rust_test(
     name = "flash_instrumentalized_test",
     crate = ":flash_instrumentalized",
 )
+
+rust_test(
+    name = "flash_ipc_test",
+    srcs = [
+        "flash_ipc.rs",
+    ],
+    proc_macro_deps = [
+        "//third_party:zerocopy_derive",
+    ],
+    deps = [
+        ":flash",
+        ":flash_fake",
+        # FIXME: Replace the usage of userlib_mock.
+        # This only works here because there are no transitive dependencies on the real userlib.
+        "//testlib:userlib_mock",
+        "//third_party:zerocopy",
+        "@mutask//subtle",
+        "@mutask//types",
+    ],
+)
