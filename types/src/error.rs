@@ -167,6 +167,8 @@ pub const USER_FAULT_KILL_TASK_INVALID_ERROR: ErrorCode = ErrorCode::new_const(0
 pub const USER_FAULT_KILL_TASK_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_000b);
 /// Indicates a kernel bug where recv() returned an message that didn't match the notification mask.
 pub const USER_FAULT_USERLIB_IMPOSSIBLE_RECV_RESULT: ErrorCode = ErrorCode::new_const(0x78b6_000c);
+pub const USER_FAULT_SERVICE_SEND_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_000d);
+pub const USER_FAULT_SERVICE_SEND_OP_TOO_LARGE: ErrorCode = ErrorCode::new_const(0x78b6_000e);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
@@ -207,6 +209,7 @@ pub const KERN_FAULT_VM_TASK_EXITED_RECV_VM_IN_WRONG_MODE: ErrorCode =
 pub const KERN_FAULT_VM_TASK_EXITED_VM_IN_WRONG_MODE: ErrorCode = ErrorCode::new_const(0x78b8_0018);
 pub const KERN_FAULT_LAUNCH_TASK_CALLED_NO_TASK_INDEX: ErrorCode =
     ErrorCode::new_const(0x78b8_0019);
+pub const KERN_FAULT_TASK_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_001a);
 
 pub const IO_GENERIC: ErrorPrefix = ErrorPrefix::new_const(0x89c7);
 pub const IO_GENERIC_READ_OUT_OF_BOUNDS: ErrorCode = IO_GENERIC.sub_error(1);
