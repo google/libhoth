@@ -81,7 +81,7 @@ mod test {
     #[test]
     fn test_slice_assume_init_mut() {
         let mut data = [MaybeUninit::<u8>::uninit(); 16];
-        unsafe { copy_nonoverlapping(b"Hello".as_ptr(), data[0].as_mut_ptr(), 5) };
+        unsafe { copy_nonoverlapping(b"Hello".as_ptr(), data.as_mut_ptr() as *mut u8, 5) };
         let bytes: &mut [u8] = unsafe { slice_assume_init_mut(&mut data[2..5]) };
         assert_eq!(bytes, b"llo");
         bytes[2] = b'O';
