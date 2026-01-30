@@ -165,6 +165,8 @@ pub const USER_FAULT_KILL_TASK_TASK_NOT_FOUND: ErrorCode = ErrorCode::new_const(
 pub const USER_FAULT_KILL_TASK_TASK_NOT_ALIVE: ErrorCode = ErrorCode::new_const(0x78b6_0009);
 pub const USER_FAULT_KILL_TASK_INVALID_ERROR: ErrorCode = ErrorCode::new_const(0x78b6_000a);
 pub const USER_FAULT_KILL_TASK_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_000b);
+/// Indicates a kernel bug where recv() returned an message that didn't match the notification mask.
+pub const USER_FAULT_USERLIB_IMPOSSIBLE_RECV_RESULT: ErrorCode = ErrorCode::new_const(0x78b6_000c);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
