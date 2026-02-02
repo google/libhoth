@@ -38,11 +38,12 @@ use mutask_spi::SpiHostExt;
 use mutask_types::error;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
-use mutask_types::error::FLASH_GENERIC_BAD_ALIGNMENT;
+use mutask_types::error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
 
 // The maximum number of bytes the opcode + address + dummy bytes at the start
 // of a transaction will need.
 const MAX_PREFIX_LEN: usize = 6;
+const MAX_3B_SIZE: usize = 16 * 1024 * 1024;
 
 pub struct SfCmd {
     pub opcode: u8,
@@ -109,7 +110,7 @@ impl SpiFlashConfig {
 
         let size = usize::try_from(table.table_jesd216().memory_density.byte_len()?).unwrap();
         let size = NonZero::new(size).ok_or(error::FLASH_GENERIC_INVALID_SIZE)?;
-        let config = if size.get() <= (1 << 24) {
+        let config = if size.get() <= MAX_3B_SIZE {
             SpiFlashConfig {
                 size,
                 read: SfCmd::READ,
@@ -137,7 +138,7 @@ impl SpiFlashConfig {
         let size = usize::try_from(table.table_jesd216().memory_density.byte_len()?).unwrap();
         let size = NonZero::new(size).ok_or(error::FLASH_GENERIC_INVALID_SIZE)?;
 
-        let config = if size.get() <= (1 << 24) {
+        let config = if size.get() <= MAX_3B_SIZE {
             SpiFlashConfig {
                 size,
                 read: SfCmd::READ,
@@ -312,7 +313,7 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
     }
     fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
         if start_addr % Self::PAGE_SIZE != 0 {
-            return Err(FLASH_GENERIC_BAD_ALIGNMENT);
+            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
         }
         self.check_valid_size(start_addr, Self::PAGE_SIZE)?;
 
@@ -535,11 +536,11 @@ impl AddressingMode {
     /// Returns true if `addr` can be represented fully by this address mode.
     #[inline]
     fn is_valid_addr(self, addr: usize) -> bool {
-        if addr < (1 << 24) {
+        if addr < MAX_3B_SIZE {
             return true;
         }
         match self {
-            Self::_3Byte | Self::_3ByteWithDummy => addr < (1 << 24),
+            Self::_3Byte | Self::_3ByteWithDummy => addr < MAX_3B_SIZE,
             Self::_4Byte | Self::_4ByteWithDummy => u32::try_from(addr).is_ok(),
         }
     }
@@ -859,7 +860,7 @@ mod test {
         );
         assert_eq!(
             flash.erase_page(0xba_1001),
-            Err(FLASH_GENERIC_BAD_ALIGNMENT)
+            Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED)
         );
         assert_eq!(
             flash.erase_page(16 * 1024 * 1024),
@@ -906,7 +907,7 @@ mod test {
         );
         assert_eq!(
             flash.erase_page(0xba_1001),
-            Err(FLASH_GENERIC_BAD_ALIGNMENT)
+            Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED)
         );
         assert_eq!(
             flash.erase_page(1024 * 1024 * 1024),
@@ -948,7 +949,7 @@ mod test {
 
         assert_eq!(
             flash.erase_page(8 * 1024 * 1024 - 1),
-            Err(FLASH_GENERIC_BAD_ALIGNMENT)
+            Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED)
         );
         assert_eq!(
             flash.erase_page(8 * 1024 * 1024),
