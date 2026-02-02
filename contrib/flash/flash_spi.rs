@@ -38,6 +38,7 @@ use mutask_spi::SpiHostExt;
 use mutask_types::error;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
+use mutask_types::error::FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED;
 use mutask_types::error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
 
 // TODO: Replace with stronger "byte count" type.
@@ -86,6 +87,16 @@ impl SfCmd {
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_4Byte,
     };
+    const ERASE64K: Self = Self {
+        opcode: OP_ERASE_64K,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_3Byte,
+    };
+    const ERASE4B_64K: Self = Self {
+        opcode: OP_ERASE4B_64K,
+        width: SpiTxnWidth::STANDARD,
+        addr_mode: AddressingMode::_4Byte,
+    };
     const QREAD4B: Self = Self {
         opcode: OP_QREAD4B,
         width: SpiTxnWidth::QUAD,
@@ -102,6 +113,7 @@ pub struct SpiFlashConfig {
     pub read: SfCmd,
     pub program: SfCmd,
     pub erase4k: SfCmd,
+    pub erase64k: SfCmd,
 
     /// The total size of the flash in bytes
     pub size: NonZero<usize>,
@@ -119,6 +131,7 @@ impl SpiFlashConfig {
                 size,
                 read: SfCmd::READ,
                 erase4k: SfCmd::ERASE,
+                erase64k: SfCmd::ERASE64K,
                 program: SfCmd::PROGRAM,
                 quad_enable_req: None,
             }
@@ -128,6 +141,7 @@ impl SpiFlashConfig {
                 size,
                 read: SfCmd::READ4B,
                 erase4k: SfCmd::ERASE4B,
+                erase64k: SfCmd::ERASE4B_64K,
                 program: SfCmd::PROGRAM4B,
                 quad_enable_req: None,
             }
@@ -147,6 +161,7 @@ impl SpiFlashConfig {
                 size,
                 read: SfCmd::READ,
                 erase4k: SfCmd::ERASE,
+                erase64k: SfCmd::ERASE64K,
                 program: SfCmd::PROGRAM,
                 quad_enable_req: None,
             }
@@ -159,6 +174,7 @@ impl SpiFlashConfig {
                     size,
                     read: SfCmd::QREAD4B,
                     erase4k: SfCmd::ERASE4B,
+                    erase64k: SfCmd::ERASE4B_64K,
                     program: SfCmd::PROGRAM4B,
                     quad_enable_req: Some(jesd216a.word15.quad_enable_requirements()),
                 }
@@ -167,6 +183,7 @@ impl SpiFlashConfig {
                     size,
                     read: SfCmd::READ4B,
                     erase4k: SfCmd::ERASE4B,
+                    erase64k: SfCmd::ERASE4B_64K,
                     program: SfCmd::PROGRAM4B,
                     quad_enable_req: None,
                 }
@@ -250,6 +267,18 @@ impl<S: SpiHost> SpiFlash<S> {
             // FIXME: Timeout?
         }
     }
+
+    fn erase_cmd(&self, start_addr: usize, cmd: &SfCmd) -> Result<(), ErrorCode> {
+        self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
+
+        let mut buf = [0_u8; MAX_PREFIX_LEN];
+        let op = cmd
+            .addr_mode
+            .write_prefix(&mut buf, cmd.opcode, start_addr)?;
+        self.spi.transfer_req_resp(op, &mut [])?;
+
+        self.wait_for_busy_to_clear()
+    }
 }
 
 impl<S: SpiHost> FlashPageSize for SpiFlash<S> {
@@ -316,26 +345,41 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
         Ok(())
     }
     fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
-        if start_addr % Self::PAGE_SIZE != 0 {
-            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
-        }
-        self.check_valid_size(start_addr, Self::PAGE_SIZE)?;
-
-        self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
-
-        let mut buf = [0_u8; MAX_PREFIX_LEN];
         const {
             // Confirm that the page size is indeed 4k, as we are using the erase4k opcode.
             assert!(Self::PAGE_SIZE == 4096);
         }
-        let cmd = self.config.erase4k.addr_mode.write_prefix(
-            &mut buf,
-            self.config.erase4k.opcode,
-            start_addr,
-        )?;
-        self.spi.transfer_req_resp(cmd, &mut [])?;
+        if start_addr % Self::PAGE_SIZE != 0 {
+            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
+        }
+        self.check_valid_size(start_addr, Self::PAGE_SIZE)?;
+        self.erase_cmd(start_addr, &self.config.erase4k)
+    }
 
-        self.wait_for_busy_to_clear()
+    fn erase(&self, mut addr: usize, mut len: usize) -> Result<(), ErrorCode> {
+        const {
+            assert!(Self::PAGE_SIZE == 4096);
+        }
+        if addr % Self::PAGE_SIZE != 0 {
+            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
+        }
+        if len % Self::PAGE_SIZE != 0 {
+            return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED);
+        }
+        self.check_valid_size(addr, len)?;
+        while len > 0 {
+            const KIB_64: usize = 64 * 1024;
+            let can_erase_block = (addr % KIB_64 == 0) && (len >= KIB_64);
+            let (cmd, erased) = if can_erase_block {
+                (&self.config.erase64k, KIB_64)
+            } else {
+                (&self.config.erase4k, Self::PAGE_SIZE)
+            };
+            self.erase_cmd(addr, cmd)?;
+            addr += erased;
+            len -= erased;
+        }
+        Ok(())
     }
 }
 
@@ -422,6 +466,8 @@ const OP_READ4B: u8 = 0x13;
 const OP_QREAD4B: u8 = 0x6C;
 const OP_ERASE_4K: u8 = 0x20;
 const OP_ERASE4B_4K: u8 = 0x21;
+const OP_ERASE_64K: u8 = 0xD8;
+const OP_ERASE4B_64K: u8 = 0xDC;
 const OP_PROGRAM: u8 = 0x02;
 const OP_PROGRAM4B: u8 = 0x12;
 const _OP_QPROGRAM4B: u8 = 0x34;
@@ -981,6 +1027,460 @@ mod test {
         assert_eq!(
             flash.erase_page(8 * MIB),
             Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)
+        );
+    }
+
+    #[test]
+    fn test_erase_single_page_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+
+        const ADDRESS: usize = 0x1000;
+        const LEN: usize = 4 * KIB;
+
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response((&[OP_ERASE_4K, 0x00, 0x10, 0x00]).into(), (&[]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 3..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE_4K, 0x00, 0x10, 0x00],
+                    rx: vec![0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_erase_single_page_4b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
+
+        const ADDRESS: usize = 0x1000;
+        const LEN: usize = 4 * KIB;
+
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response(
+            (&[OP_ERASE4B_4K, 0x00, 0x00, 0x10, 0x00]).into(),
+            (&[]).into(),
+        );
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 3..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE4B_4K, 0x00, 0x00, 0x10, 0x00],
+                    rx: vec![0, 0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_erase_single_block_64k_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+
+        const ADDRESS: usize = 0x10000;
+        const LEN: usize = 64 * KIB;
+
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response((&[OP_ERASE_64K, 0x01, 0x00, 0x00]).into(), (&[]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 3..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE_64K, 0x01, 0x00, 0x00],
+                    rx: vec![0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_erase_single_block_64k_4b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
+
+        const ADDRESS: usize = 0x01230000;
+        const LEN: usize = 64 * KIB;
+
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response(
+            (&[OP_ERASE4B_64K, 0x01, 0x23, 0x00, 0x00]).into(),
+            (&[]).into(),
+        );
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 3..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE4B_64K, 0x01, 0x23, 0x00, 0x00],
+                    rx: vec![0, 0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_erase_mixed_granularity_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+
+        // Erase sequence: page, page, block, block, page, page.
+        const ADDRESS: usize = 56 * KIB;
+        const LEN: usize = 144 * KIB;
+
+        let expectations = [
+            (OP_ERASE_4K, 0x00, 0xE0, 0x00),
+            (OP_ERASE_4K, 0x00, 0xF0, 0x00),
+            (OP_ERASE_64K, 0x01, 0x00, 0x00),
+            (OP_ERASE_64K, 0x02, 0x00, 0x00),
+            (OP_ERASE_4K, 0x03, 0x00, 0x00),
+            (OP_ERASE_4K, 0x03, 0x10, 0x00),
+        ];
+
+        for (op, a1, a2, a3) in expectations {
+            fake_spi.preprogram_data_response(vec![OP_WRITE_EN].into(), vec![].into());
+            fake_spi.preprogram_data_response(vec![op, a1, a2, a3].into(), vec![].into());
+            fake_spi.preprogram_data_response(vec![OP_STATUS].into(), vec![STATUS_READY].into());
+        }
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        let log = fake_spi.log();
+        let log = &log[log.len() - 3 * expectations.len()..];
+        for (i, (op, a1, a2, a3)) in expectations.iter().enumerate() {
+            let offset = i * 3;
+            assert_eq!(log[offset].tx, vec![OP_WRITE_EN]);
+            assert_eq!(log[offset + 1].tx, vec![*op, *a1, *a2, *a3]);
+            assert_eq!(log[offset + 2].tx, vec![OP_STATUS, 0x00]);
+        }
+    }
+
+    #[test]
+    fn test_erase_mixed_granularity_4b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
+
+        // Erase sequence: page, page, block, block, page, page.
+        const ADDRESS: usize = MAX_3B_SIZE - 8 * KIB;
+        const LEN: usize = 144 * KIB;
+
+        let expectations = [
+            (OP_ERASE4B_4K, 0x00, 0xFF, 0xE0, 0x00),
+            (OP_ERASE4B_4K, 0x00, 0xFF, 0xF0, 0x00),
+            (OP_ERASE4B_64K, 0x01, 0x00, 0x00, 0x00),
+            (OP_ERASE4B_64K, 0x01, 0x01, 0x00, 0x00),
+            (OP_ERASE4B_4K, 0x01, 0x02, 0x00, 0x00),
+            (OP_ERASE4B_4K, 0x01, 0x02, 0x10, 0x00),
+        ];
+
+        for (op, a1, a2, a3, a4) in expectations {
+            fake_spi.preprogram_data_response(vec![OP_WRITE_EN].into(), vec![].into());
+            fake_spi.preprogram_data_response(vec![op, a1, a2, a3, a4].into(), vec![].into());
+            fake_spi.preprogram_data_response(vec![OP_STATUS].into(), vec![STATUS_READY].into());
+        }
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        let log = fake_spi.log();
+        let log = &log[log.len() - 3 * expectations.len()..];
+        for (i, (op, a1, a2, a3, a4)) in expectations.iter().enumerate() {
+            let offset = i * 3;
+            assert_eq!(log[offset].tx, vec![OP_WRITE_EN]);
+            assert_eq!(log[offset + 1].tx, vec![*op, *a1, *a2, *a3, *a4]);
+            assert_eq!(log[offset + 2].tx, vec![OP_STATUS, 0x00]);
+        }
+    }
+
+    #[test]
+    fn test_erase_alignment_errors() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+
+        // Start address not page aligned
+        assert_eq!(
+            flash.erase(1, 4096),
+            Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED)
+        );
+
+        // Length not page aligned
+        assert_eq!(
+            flash.erase(0, 1),
+            Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED)
+        );
+    }
+
+    #[test]
+    fn test_erase_out_of_bounds() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+
+        assert_eq!(
+            flash.erase(16 * MIB - 4 * KIB, 8 * KIB),
+            Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)
+        );
+
+        // 4B flash (32 MiB)
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+
+        assert_eq!(
+            flash.erase(32 * MIB, 4 * KIB),
+            Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)
+        );
+    }
+
+    #[test]
+    fn test_erase_entire_flash_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        const SIZE: usize = 128 * KIB;
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(SIZE));
+
+        let expectations = [
+            (OP_ERASE_64K, vec![0x00, 0x00, 0x00]),
+            (OP_ERASE_64K, vec![0x01, 0x00, 0x00]),
+        ];
+
+        for (op, addr_bytes) in &expectations {
+            fake_spi.preprogram_data_response(vec![OP_WRITE_EN].into(), vec![].into());
+            let mut tx = vec![*op];
+            tx.extend_from_slice(addr_bytes);
+            fake_spi.preprogram_data_response(tx.into(), vec![].into());
+            fake_spi.preprogram_data_response(vec![OP_STATUS].into(), vec![STATUS_READY].into());
+        }
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(0, SIZE).unwrap();
+
+        let log = fake_spi.log();
+        let log = &log[log.len() - 3 * expectations.len()..];
+        for (i, (op, addr_bytes)) in expectations.iter().enumerate() {
+            let offset = i * 3;
+            assert_eq!(log[offset].tx, vec![OP_WRITE_EN]);
+            let mut expected_tx = vec![*op];
+            expected_tx.extend_from_slice(addr_bytes);
+            assert_eq!(log[offset + 1].tx, expected_tx);
+            assert_eq!(log[offset + 2].tx, vec![OP_STATUS, 0x00]);
+        }
+    }
+
+    #[test]
+    fn test_erase_entire_flash_4b() {
+        let mut fake_spi = FakeSpiHost::new();
+        const SIZE: usize = 32 * MIB;
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(SIZE));
+
+        const NUM_BLOCKS: usize = SIZE / (64 * KIB);
+        for i in 0..NUM_BLOCKS {
+            let addr = (i * 64 * KIB) as u32;
+            let addr_bytes = addr.to_be_bytes();
+            fake_spi.preprogram_data_response(vec![OP_WRITE_EN].into(), vec![].into());
+            let mut tx = vec![OP_ERASE4B_64K];
+            tx.extend_from_slice(&addr_bytes);
+            fake_spi.preprogram_data_response(tx.into(), vec![].into());
+            fake_spi.preprogram_data_response(vec![OP_STATUS].into(), vec![STATUS_READY].into());
+        }
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(0, SIZE).unwrap();
+
+        let log = fake_spi.log();
+        let log = &log[log.len() - 3 * NUM_BLOCKS..];
+        for i in 0..NUM_BLOCKS {
+            let addr = (i * 64 * KIB) as u32;
+            let addr_bytes = addr.to_be_bytes();
+            let offset = i * 3;
+            assert_eq!(log[offset].tx, vec![OP_WRITE_EN]);
+            let mut expected_tx = vec![OP_ERASE4B_64K];
+            expected_tx.extend_from_slice(&addr_bytes);
+            assert_eq!(log[offset + 1].tx, expected_tx);
+            assert_eq!(log[offset + 2].tx, vec![OP_STATUS, 0x00]);
+        }
+    }
+
+    #[test]
+    fn test_erase_multiple_4k_pages_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+
+        // Erase sequence: three 4K pages.
+        const ADDRESS: usize = 0x1000;
+        const LEN: usize = 12 * KIB;
+
+        for i in 1..=3 {
+            fake_spi.preprogram_data_response(vec![OP_WRITE_EN].into(), vec![].into());
+            fake_spi.preprogram_data_response(
+                vec![OP_ERASE_4K, 0x00, (i * 0x10) as u8, 0x00].into(),
+                vec![].into(),
+            );
+            fake_spi.preprogram_data_response(vec![OP_STATUS].into(), vec![STATUS_READY].into());
+        }
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 9..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE_4K, 0x00, 0x10, 0x00],
+                    rx: vec![0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE_4K, 0x00, 0x20, 0x00],
+                    rx: vec![0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE_4K, 0x00, 0x30, 0x00],
+                    rx: vec![0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_erase_zero_length() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+
+        let initial_log_len = fake_spi.log().len();
+        flash.erase(0x1000, 0).unwrap();
+
+        // No new SPI transactions should occur.
+        assert_eq!(fake_spi.log().len(), initial_log_len);
+    }
+
+    #[test]
+    fn test_erase_block_aligned_small_len_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(16 * MIB));
+
+        // Address is 64K aligned, but length is < 64K. Should use 4K erases.
+        const ADDRESS: usize = 0x10000;
+        const LEN: usize = 8 * KIB;
+
+        for i in 0..2 {
+            fake_spi.preprogram_data_response(vec![OP_WRITE_EN].into(), vec![].into());
+            fake_spi.preprogram_data_response(
+                vec![OP_ERASE_4K, 0x01, (i * 0x10) as u8, 0x00].into(),
+                vec![].into(),
+            );
+            fake_spi.preprogram_data_response(vec![OP_STATUS].into(), vec![STATUS_READY].into());
+        }
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase(ADDRESS, LEN).unwrap();
+
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 6..],
+            &[
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE_4K, 0x01, 0x00, 0x00],
+                    rx: vec![0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_ERASE_4K, 0x01, 0x10, 0x00],
+                    rx: vec![0, 0, 0, 0]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, STATUS_READY]
+                },
+            ]
         );
     }
 
