@@ -177,6 +177,8 @@ pub const USER_ERR_INVALID_EXIT_INFO_FROM_KERNEL: ErrorCode = ErrorCode::new_con
 pub const USER_ERR_LAUNCH_TASK_VM_BUSY: ErrorCode = ErrorCode::new_const(0x78b7_0005);
 pub const USER_ERR_IPC_TARGET_EXITED: ErrorCode = ErrorCode::new_const(0x78b7_0006);
 pub const USER_ERR_ECALL_SEND_RECEIVER_NOT_SCHEDULED: ErrorCode = ErrorCode::new_const(0x78b7_0007);
+pub const USER_ERR_ECALL_SEND_RECEIVER_BUFFER_OVERFLOW: ErrorCode =
+    ErrorCode::new_const(0x78b7_0008);
 
 pub const KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_0000);
 pub const KERN_FAULT_RECV_VM_INDEX_OUT_OF_BOUND: ErrorCode = ErrorCode::new_const(0x78b8_0001);
