@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use core::cmp;
+use core::cmp::min;
+use core::cmp::{self};
 use core::mem::MaybeUninit;
 use core::ptr::copy_nonoverlapping;
 
@@ -32,6 +33,46 @@ pub unsafe fn copy_nonoverlapping_truncated(dest: *mut [MaybeUninit<u8>], src: *
             dest as *mut u8,
             cmp::min(src.len(), dest.len()),
         );
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Truncated {
+    No,
+    Yes,
+}
+
+/// Copies all bytes from `src` to the start of `dest`. If dest isn't big enough for
+/// all of src, truncate. `src` is a slice of slices, and each inner slice is
+/// copied in order until `dest` is full or all `src` slices have been copied.
+///
+/// The return value is the number of bytes copied
+///
+/// # Safety
+///
+/// Caller must meet all the safety requirements of
+/// `core::ptr::copy_nonoverlapping`. The caller must guarantees that `src` and
+/// `dest` are valid and do not overlap.
+#[inline(always)]
+pub unsafe fn copy_nonoverlapping_truncated_vectored_src(
+    dest_buf: *mut [MaybeUninit<u8>],
+    src: *const [*const [u8]],
+) -> (usize, Truncated) {
+    unsafe {
+        let mut truncated = Truncated::No;
+        let mut dest = dest_buf as *mut u8;
+        let dest_end = dest.add(dest_buf.len());
+        for &src_chunk in &*src {
+            let dest_remaining = dest_end.offset_from_unsigned(dest);
+            let chunk_len = min(dest_remaining, src_chunk.len());
+            copy_nonoverlapping(src_chunk as *const u8, dest, chunk_len);
+            dest = dest.add(chunk_len);
+            if chunk_len != src_chunk.len() {
+                truncated = Truncated::Yes;
+                break;
+            }
+        }
+        (dest.offset_from_unsigned(dest_buf as *mut u8), truncated)
     }
 }
 
@@ -58,6 +99,129 @@ mod test {
         unsafe {
             copy_nonoverlapping_truncated(&mut dest, b"Hello world");
             assert_eq!(slice_assume_init(&dest), b"Hello");
+        }
+    }
+
+    mod copy_overlapping_truncated_vectored {
+        use super::*;
+
+        #[test]
+        fn exact_length_match() {
+            let mut dest = [MaybeUninit::uninit(); 11];
+
+            // Add a known character to the end of the buffer to confirm the
+            // copy call didn't clobber it.
+            dest[10].write(b'!');
+
+            let src1 = b"abc" as *const [u8];
+            let src2 = b"defg" as *const [u8];
+            let src3 = b"hij" as *const [u8];
+            let src = [src1, src2, src3];
+
+            unsafe {
+                let (copied, truncated) =
+                    copy_nonoverlapping_truncated_vectored_src(&mut dest[..10], &src);
+                assert_eq!(copied, 10);
+                assert_eq!(truncated, Truncated::No);
+                assert_eq!(slice_assume_init(&dest), b"abcdefghij!");
+            }
+        }
+
+        #[test]
+        fn dest_larger_than_source() {
+            let mut dest = [MaybeUninit::new(b'!'); 13];
+
+            let src1 = b"abc" as *const [u8];
+            let src2 = b"defg" as *const [u8];
+            let src3 = b"hij" as *const [u8];
+            let src = [src1, src2, src3];
+
+            unsafe {
+                let (copied, truncated) =
+                    copy_nonoverlapping_truncated_vectored_src(&mut dest, &src);
+                assert_eq!(copied, 10);
+                assert_eq!(truncated, Truncated::No);
+                assert_eq!(slice_assume_init(&dest), b"abcdefghij!!!");
+            }
+        }
+
+        #[test]
+        fn truncation_last_chunk() {
+            let mut dest = [MaybeUninit::uninit(); 6];
+            dest[5].write(b'!');
+
+            let src1 = b"abc" as *const [u8];
+            let src2 = b"defg" as *const [u8];
+            let src = [src1, src2];
+
+            unsafe {
+                let (copied, truncated) =
+                    copy_nonoverlapping_truncated_vectored_src(&mut dest[..5], &src);
+                assert_eq!(copied, 5);
+                assert_eq!(truncated, Truncated::Yes);
+                assert_eq!(slice_assume_init(&dest), b"abcde!");
+            }
+        }
+
+        #[test]
+        fn truncation_second_last_chunk() {
+            let mut dest = [MaybeUninit::uninit(); 6];
+            dest[5].write(b'!');
+
+            let src1 = b"abc" as *const [u8];
+            let src2 = b"defg" as *const [u8];
+            let src3 = b"hij" as *const [u8];
+            let src = [src1, src2, src3];
+
+            unsafe {
+                let (copied, truncated) =
+                    copy_nonoverlapping_truncated_vectored_src(&mut dest[..5], &src);
+                assert_eq!(copied, 5);
+                assert_eq!(truncated, Truncated::Yes);
+                assert_eq!(slice_assume_init(&dest), b"abcde!");
+            }
+        }
+
+        #[test]
+        fn trailing_empty_chunk_no_truncation() {
+            let mut dest = [MaybeUninit::uninit(); 3];
+            let src1 = b"abc" as *const [u8];
+            let src2 = b"" as *const [u8];
+            let src = [src1, src2];
+
+            unsafe {
+                let (copied, truncated) =
+                    copy_nonoverlapping_truncated_vectored_src(&mut dest, &src);
+                assert_eq!(copied, 3);
+                assert_eq!(truncated, Truncated::No);
+                assert_eq!(slice_assume_init(&dest), b"abc");
+            }
+        }
+
+        #[test]
+        fn test_copy_nonoverlapping_truncated_vectored_src_empty_dest() {
+            let mut dest: [MaybeUninit<u8>; 0] = [];
+            let src1 = b"abc" as *const [u8];
+            let src = [src1];
+
+            unsafe {
+                let (copied, truncated) =
+                    copy_nonoverlapping_truncated_vectored_src(&mut dest, &src);
+                assert_eq!(copied, 0);
+                assert_eq!(truncated, Truncated::Yes);
+            }
+        }
+
+        #[test]
+        fn test_copy_nonoverlapping_truncated_vectored_src_empty_src() {
+            let mut dest = [MaybeUninit::uninit(); 10];
+            let src: [*const [u8]; 0] = [];
+            unsafe {
+                let (copied, truncated) =
+                    copy_nonoverlapping_truncated_vectored_src(&mut dest, &src);
+                assert_eq!(copied, 0);
+                assert_eq!(truncated, Truncated::No);
+            }
         }
     }
 }
