@@ -14,7 +14,7 @@
 
 #![no_std]
 use core::cell::Cell;
-use zerocopy_derive::FromBytes;
+use zerocopy::FromBytes;
 
 /// LEN must be a power of two.
 #[derive(FromBytes)]

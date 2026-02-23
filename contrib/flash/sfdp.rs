@@ -24,11 +24,9 @@ use mutask_types::error::ErrorCode;
 use mutask_types::time::Nanoseconds;
 use zerocopy::FromBytes;
 use zerocopy::FromZeros;
+use zerocopy::Immutable;
 use zerocopy::IntoBytes;
-use zerocopy_derive::FromBytes;
-use zerocopy_derive::Immutable;
-use zerocopy_derive::IntoBytes;
-use zerocopy_derive::KnownLayout;
+use zerocopy::KnownLayout;
 
 #[derive(Clone, Copy, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout, Debug)]
 #[repr(transparent)]

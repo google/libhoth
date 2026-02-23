@@ -23,11 +23,10 @@ use mutask_sfdp::QuadEnableRequirements;
 use mutask_spi::SpiOpts;
 use mutask_spi::SpiTxnWidth;
 use mutask_subtle::PowerOf2Usize;
+use zerocopy::FromBytes;
 use zerocopy::FromZeros;
+use zerocopy::Immutable;
 use zerocopy::IntoBytes;
-use zerocopy_derive::FromBytes;
-use zerocopy_derive::Immutable;
-use zerocopy_derive::IntoBytes;
 
 use mutask_flash::Flash;
 use mutask_flash::FlashPageSize;
