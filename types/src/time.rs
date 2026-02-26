@@ -122,14 +122,21 @@ impl<const FREQ: u32> Add<Duration<FREQ>> for Instant<FREQ> {
     type Output = Self;
 
     fn add(self, rhs: Duration<FREQ>) -> Self::Output {
-        Instant(self.0 + rhs.0)
+        Instant(self.0.wrapping_add(rhs.0))
     }
 }
 impl<const FREQ: u32> Sub<Duration<FREQ>> for Instant<FREQ> {
     type Output = Self;
 
     fn sub(self, rhs: Duration<FREQ>) -> Self::Output {
-        Instant(self.0 - rhs.0)
+        Instant(self.0.wrapping_sub(rhs.0))
+    }
+}
+impl<const FREQ: u32> Sub<Instant<FREQ>> for Instant<FREQ> {
+    type Output = Duration<FREQ>;
+
+    fn sub(self, rhs: Instant<FREQ>) -> Self::Output {
+        Duration(self.0.wrapping_sub(rhs.0))
     }
 }
 
@@ -567,6 +574,24 @@ mod test {
         assert_eq!("9999.999999", to_string(instant(9999999999)));
         assert_eq!("10000.000000", to_string(instant(10000000000)));
         assert_eq!("99999.999999", to_string(instant(99999999999)));
+    }
+
+    #[test]
+    fn test_instant_ops() {
+        // Instant + Duration
+        assert_eq!(Instant::<1000>(10) + Milliseconds(5), Instant(15));
+        assert_eq!(Instant::<1000>(u64::MAX - 2) + Milliseconds(5), Instant(2)); // Wrapping add
+
+        // Instant - Duration
+        assert_eq!(Instant::<1000>(10) - Milliseconds(5), Instant(5));
+        assert_eq!(Instant::<1000>(2) - Milliseconds(5), Instant(u64::MAX - 2)); // Wrapping sub
+
+        // Instant - Instant
+        assert_eq!(Instant::<1000>(10) - Instant::<1000>(5), Milliseconds(5));
+        assert_eq!(
+            Instant::<1000>(2) - Instant::<1000>(5),
+            Milliseconds(u64::MAX - 2)
+        ); // Wrapping sub
     }
 
     #[test]
