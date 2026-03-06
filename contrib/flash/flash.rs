@@ -26,22 +26,23 @@ use mutask_types::error::FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED;
 use mutask_types::error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
 
 pub trait Flash {
+    type Error: From<ErrorCode>;
     /// The size (and alignment) of erase operations.
     // By returning a non-zero type, we can prevent divide-by-zero
     // panic-handling code from being generated at the call-site.
     fn page_size(&self) -> PowerOf2Usize;
 
     fn size(&self) -> NonZero<usize>;
-    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode>;
-    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode>;
-    fn erase(&self, start_addr: usize, len: usize) -> Result<(), ErrorCode> {
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error>;
+    fn erase_page(&self, start_addr: usize) -> Result<(), Self::Error>;
+    fn erase(&self, start_addr: usize, len: usize) -> Result<(), Self::Error> {
         self.check_valid_size(start_addr, len)?;
         let page_size = self.page_size().get();
         if start_addr % page_size != 0 {
-            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
+            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED.into());
         }
         if len % page_size != 0 {
-            return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED);
+            return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED.into());
         }
         for page in (start_addr..start_addr + len).step_by(page_size) {
             // TODO: Use 64-KiB erases when possible.
@@ -50,9 +51,9 @@ pub trait Flash {
         Ok(())
     }
 
-    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode>;
+    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), Self::Error>;
 
-    fn random_reader(&self) -> impl RandomRead
+    fn random_reader(&self) -> impl RandomRead<Error = Self::Error>
     where
         Self: Sized,
     {
@@ -60,7 +61,7 @@ pub trait Flash {
     }
 
     /// Checks if the given address and length are within the flash bounds.
-    fn check_valid_size(&self, start_addr: usize, len: usize) -> Result<(), ErrorCode> {
+    fn check_valid_size(&self, start_addr: usize, len: usize) -> Result<(), Self::Error> {
         start_addr
             .checked_add(len)
             .filter(|&end_addr| end_addr <= self.size().get())
@@ -69,6 +70,7 @@ pub trait Flash {
     }
 }
 impl<F: Flash> Flash for &F {
+    type Error = F::Error;
     #[inline(always)]
     fn page_size(&self) -> PowerOf2Usize {
         (**self).page_size()
@@ -78,15 +80,15 @@ impl<F: Flash> Flash for &F {
         (**self).size()
     }
     #[inline(always)]
-    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
         (**self).read(start_addr, buf)
     }
     #[inline(always)]
-    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), Self::Error> {
         (**self).program(start_addr, data)
     }
     #[inline(always)]
-    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), Self::Error> {
         (**self).erase_page(start_addr)
     }
 }
@@ -109,6 +111,7 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> FlashPageSize
 }
 
 impl<TDriver: FlashDriver, TBlocking: Blocking> Flash for BlockingFlash<TDriver, TBlocking> {
+    type Error = ErrorCode;
     fn page_size(&self) -> PowerOf2Usize {
         const { PowerOf2Usize::new(TDriver::PAGE_SIZE).unwrap() }
     }
@@ -175,7 +178,8 @@ impl<TDriver: FlashDriver, TBlocking: Blocking> BlockingFlash<TDriver, TBlocking
 
 struct FlashRandomReader<'a, F: Flash>(&'a F);
 impl<F: Flash> RandomRead for FlashRandomReader<'_, F> {
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+    type Error = F::Error;
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
         self.0.read(start_addr, buf)
     }
     fn size(&self) -> usize {

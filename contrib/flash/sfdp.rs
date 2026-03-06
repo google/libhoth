@@ -1590,7 +1590,7 @@ pub struct SfdpReader<R: RandomRead> {
     _4b_instructions_header: Option<ParameterHeader>,
 }
 
-impl<R: RandomRead> SfdpReader<R> {
+impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
     pub fn new(reader: R) -> Result<Self, ErrorCode> {
         let mut sfdp_reader = Self {
             reader,

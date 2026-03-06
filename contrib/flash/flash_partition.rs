@@ -31,7 +31,7 @@ pub struct FlashPartition<'a, T: Flash> {
     size_in_bytes: NonZero<usize>,
 }
 
-impl<'a, T: Flash> FlashPartition<'a, T> {
+impl<'a, T: Flash<Error = ErrorCode>> FlashPartition<'a, T> {
     /// Creates a new `FlashPartition`.
     ///
     /// # Arguments
@@ -72,7 +72,8 @@ impl<'a, T: Flash> FlashPartition<'a, T> {
     }
 }
 
-impl<'a, T: Flash> Flash for FlashPartition<'a, T> {
+impl<'a, T: Flash<Error = ErrorCode>> Flash for FlashPartition<'a, T> {
+    type Error = ErrorCode;
     fn page_size(&self) -> PowerOf2Usize {
         self.flash.page_size()
     }

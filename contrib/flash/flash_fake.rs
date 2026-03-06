@@ -65,6 +65,7 @@ impl FlashFake {
     }
 }
 impl Flash for FlashFake {
+    type Error = ErrorCode;
     fn size(&self) -> NonZero<usize> {
         self.total_size
     }

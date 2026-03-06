@@ -19,11 +19,13 @@ use mutask_types::error::ErrorCode;
 
 /// Trait for random access read
 pub trait RandomRead {
-    fn read(&mut self, start_addr: usize, dst: &mut [u8]) -> Result<(), ErrorCode>;
+    type Error;
+    fn read(&mut self, start_addr: usize, dst: &mut [u8]) -> Result<(), Self::Error>;
     fn size(&self) -> usize;
 }
 
 impl RandomRead for &[u8] {
+    type Error = ErrorCode;
     fn read(&mut self, start_addr: usize, dst: &mut [u8]) -> Result<(), ErrorCode> {
         // Explicit wrapping add. Overflows are expected to
         // be detected in the indexing operation

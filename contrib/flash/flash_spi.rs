@@ -119,7 +119,9 @@ pub struct SpiFlashConfig {
     quad_enable_req: Option<QuadEnableRequirements>,
 }
 impl SpiFlashConfig {
-    pub fn from_sfdp_conservative(sfdp_bytes: impl RandomRead) -> Result<Self, ErrorCode> {
+    pub fn from_sfdp_conservative(
+        sfdp_bytes: impl RandomRead<Error = ErrorCode>,
+    ) -> Result<Self, ErrorCode> {
         let mut sfdp = SfdpReader::new(sfdp_bytes)?;
         let table = sfdp.basic_flash_parameters()?;
 
@@ -148,7 +150,7 @@ impl SpiFlashConfig {
         Ok(config)
     }
 
-    pub fn from_sfdp(sfdp_bytes: impl RandomRead) -> Result<Self, ErrorCode> {
+    pub fn from_sfdp(sfdp_bytes: impl RandomRead<Error = ErrorCode>) -> Result<Self, ErrorCode> {
         let mut sfdp = SfdpReader::new(sfdp_bytes)?;
         let table = sfdp.basic_flash_parameters()?;
 
@@ -285,6 +287,7 @@ impl<S: SpiHost<Error = ErrorCode>> FlashPageSize for SpiFlash<S> {
 }
 
 impl<S: SpiHost<Error = ErrorCode>> Flash for SpiFlash<S> {
+    type Error = ErrorCode;
     fn page_size(&self) -> PowerOf2Usize {
         const { PowerOf2Usize::new(Self::PAGE_SIZE).unwrap() }
     }
@@ -485,6 +488,7 @@ impl<'a, S: SpiHost> SfdpRandRead<'a, S> {
 }
 const SFDP_MEM_SIZE: usize = 1 << 24;
 impl<S: SpiHost<Error = ErrorCode>> RandomRead for SfdpRandRead<'_, S> {
+    type Error = ErrorCode;
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         read_common(
             self.spi,

@@ -126,6 +126,7 @@ impl InstrumentalizedFlash {
 }
 
 impl Flash for InstrumentalizedFlash {
+    type Error = ErrorCode;
     fn page_size(&self) -> PowerOf2Usize {
         self.flash.page_size()
     }
