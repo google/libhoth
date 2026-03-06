@@ -16,7 +16,6 @@
 
 use aligned::A4;
 use aligned::Aligned;
-use mutask_types::error::ErrorCode;
 
 #[derive(Clone, Copy)]
 pub enum SpiTxnWidth {
@@ -32,19 +31,25 @@ pub struct SpiOpts {
 }
 
 pub trait SpiHost {
+    type Error;
+
     /// Writes `req` onto the SPI bus.  This clocks req.len() bytes onto
     /// the bus, ignoring all MISO bytes if SpiTxnWidth::STANDARD is used.
-    fn write(&self, req: &[u8], opts: &SpiOpts) -> Result<(), ErrorCode>;
+    fn write(&self, req: &[u8], opts: &SpiOpts) -> Result<(), Self::Error>;
     // Blocking read from the SPI bus to fill `resp`. All MOSI bytes are 0 if
     // SpiTxnWidth::STANDARD is used. The data may be filled from a previous invocation of `prefetch()` if SpiHostExt
     // is implemented.
-    fn read(&self, resp: &mut [u8], opts: &SpiOpts) -> Result<(), ErrorCode>;
+    fn read(&self, resp: &mut [u8], opts: &SpiOpts) -> Result<(), Self::Error>;
     /// Optional functions with alignement guarantees.  Driver can choose to override these
     /// for performance gains.
-    fn aligned_read(&self, resp: &mut Aligned<A4, [u8]>, opts: &SpiOpts) -> Result<(), ErrorCode> {
+    fn aligned_read(
+        &self,
+        resp: &mut Aligned<A4, [u8]>,
+        opts: &SpiOpts,
+    ) -> Result<(), Self::Error> {
         self.read(resp, opts)
     }
-    fn aligned_write(&self, req: &Aligned<A4, [u8]>, opts: &SpiOpts) -> Result<(), ErrorCode> {
+    fn aligned_write(&self, req: &Aligned<A4, [u8]>, opts: &SpiOpts) -> Result<(), Self::Error> {
         self.write(req, opts)
     }
     /// Drives chip-select low, clocks the SPI bus for `(req.len() +
@@ -52,7 +57,7 @@ pub trait SpiHost {
     /// will be transmitted followed by zeroes. The first `req.len()` bytes of
     /// received data will be ignored, and then rest of the received data will
     /// be written to `resp`.
-    fn transfer_req_resp(&self, req: &[u8], resp: &mut [u8]) -> Result<(), ErrorCode> {
+    fn transfer_req_resp(&self, req: &[u8], resp: &mut [u8]) -> Result<(), Self::Error> {
         let mut opts = SpiOpts {
             width: SpiTxnWidth::STANDARD,
             hold_cs: !resp.is_empty(),
@@ -69,10 +74,10 @@ pub trait SpiHostExt: SpiHost {
 
     /// Starts a read from the SPI bus, filling an internal FIFO.  Will block
     /// until `is_ready()` is true.  `len` must be < MAX_CHUNK_LEN
-    fn prefetch(&self, opts: &SpiOpts, len: usize) -> Result<(), ErrorCode>;
+    fn prefetch(&self, opts: &SpiOpts, len: usize) -> Result<(), Self::Error>;
     /// Non-blocking read of the current contents of the internal FIFO.  Will
     /// return a maximum of MAX_CHUNK_LEN
-    fn drain_fifo<'a>(&self, resp: &'a mut [u8]) -> Result<&'a mut [u8], ErrorCode>;
+    fn drain_fifo<'a>(&self, resp: &'a mut [u8]) -> Result<&'a mut [u8], Self::Error>;
     /// True if the driver is currently processing a command (e.g. from a `prefetch()`)
     fn is_active(&self) -> bool;
     /// True if the driver will accept a new command.
@@ -81,7 +86,7 @@ pub trait SpiHostExt: SpiHost {
     fn aligned_drain_fifo<'a>(
         &self,
         resp: &'a mut Aligned<A4, [u8]>,
-    ) -> Result<&'a mut Aligned<A4, [u8]>, ErrorCode> {
+    ) -> Result<&'a mut Aligned<A4, [u8]>, Self::Error> {
         let resp_len = self.drain_fifo(resp)?.len();
         Ok(&mut resp[..resp_len])
     }

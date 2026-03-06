@@ -100,6 +100,8 @@ impl Default for FakeSpiHost<'_> {
     }
 }
 impl SpiHost for FakeSpiHost<'_> {
+    type Error = ErrorCode;
+
     fn write(&self, req: &[u8], _opts: &SpiOpts) -> Result<(), ErrorCode> {
         self.tx_state.replace(TxnState {
             last_write: Some(req.into()),

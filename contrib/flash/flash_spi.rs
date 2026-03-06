@@ -198,7 +198,7 @@ pub struct SpiFlash<S: SpiHost> {
     config: SpiFlashConfig,
 }
 
-impl<S: SpiHost> SpiFlash<S> {
+impl<S: SpiHost<Error = ErrorCode>> SpiFlash<S> {
     pub fn new(spi: S, config: SpiFlashConfig) -> Self {
         Self { spi, config }
     }
@@ -280,11 +280,11 @@ impl<S: SpiHost> SpiFlash<S> {
     }
 }
 
-impl<S: SpiHost> FlashPageSize for SpiFlash<S> {
+impl<S: SpiHost<Error = ErrorCode>> FlashPageSize for SpiFlash<S> {
     const PAGE_SIZE: usize = 4096;
 }
 
-impl<S: SpiHost> Flash for SpiFlash<S> {
+impl<S: SpiHost<Error = ErrorCode>> Flash for SpiFlash<S> {
     fn page_size(&self) -> PowerOf2Usize {
         const { PowerOf2Usize::new(Self::PAGE_SIZE).unwrap() }
     }
@@ -382,7 +382,7 @@ impl<S: SpiHost> Flash for SpiFlash<S> {
     }
 }
 
-impl<S: SpiHostExt> SpiFlash<S> {
+impl<S: SpiHostExt<Error = ErrorCode>> SpiFlash<S> {
     pub fn streaming_read(
         &self,
         start_addr: usize,
@@ -484,7 +484,7 @@ impl<'a, S: SpiHost> SfdpRandRead<'a, S> {
     }
 }
 const SFDP_MEM_SIZE: usize = 1 << 24;
-impl<S: SpiHost> RandomRead for SfdpRandRead<'_, S> {
+impl<S: SpiHost<Error = ErrorCode>> RandomRead for SfdpRandRead<'_, S> {
     fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         read_common(
             self.spi,
@@ -502,7 +502,7 @@ impl<S: SpiHost> RandomRead for SfdpRandRead<'_, S> {
 }
 
 fn read_common(
-    spi: &impl SpiHost,
+    spi: &impl SpiHost<Error = ErrorCode>,
     start_addr: usize,
     buf: &mut [u8],
     opcode: u8,
