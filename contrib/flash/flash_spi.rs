@@ -119,9 +119,9 @@ pub struct SpiFlashConfig {
     quad_enable_req: Option<QuadEnableRequirements>,
 }
 impl SpiFlashConfig {
-    pub fn from_sfdp_conservative(
-        sfdp_bytes: impl RandomRead<Error = ErrorCode>,
-    ) -> Result<Self, ErrorCode> {
+    pub fn from_sfdp_conservative<R: RandomRead<Error: From<ErrorCode>>>(
+        sfdp_bytes: R,
+    ) -> Result<Self, R::Error> {
         let mut sfdp = SfdpReader::new(sfdp_bytes)?;
         let table = sfdp.basic_flash_parameters()?;
 
@@ -150,7 +150,9 @@ impl SpiFlashConfig {
         Ok(config)
     }
 
-    pub fn from_sfdp(sfdp_bytes: impl RandomRead<Error = ErrorCode>) -> Result<Self, ErrorCode> {
+    pub fn from_sfdp<R: RandomRead<Error: From<ErrorCode>>>(
+        sfdp_bytes: R,
+    ) -> Result<Self, R::Error> {
         let mut sfdp = SfdpReader::new(sfdp_bytes)?;
         let table = sfdp.basic_flash_parameters()?;
 
@@ -200,17 +202,17 @@ pub struct SpiFlash<S: SpiHost> {
     config: SpiFlashConfig,
 }
 
-impl<S: SpiHost<Error = ErrorCode>> SpiFlash<S> {
+impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SpiFlash<S> {
     pub fn new(spi: S, config: SpiFlashConfig) -> Self {
         Self { spi, config }
     }
 
-    pub fn new_from_sfdp_conservative(spi: S) -> Result<Self, ErrorCode> {
+    pub fn new_from_sfdp_conservative(spi: S) -> Result<Self, E> {
         let config = SpiFlashConfig::from_sfdp_conservative(SfdpRandRead::new(&spi))?;
         Ok(Self::new(spi, config))
     }
 
-    pub fn new_from_sfdp(spi: S) -> Result<Self, ErrorCode> {
+    pub fn new_from_sfdp(spi: S) -> Result<Self, E> {
         let config = SpiFlashConfig::from_sfdp(SfdpRandRead::new(&spi))?;
         let qer = config.quad_enable_req;
 
@@ -247,7 +249,7 @@ impl<S: SpiHost<Error = ErrorCode>> SpiFlash<S> {
         Ok(sf)
     }
 
-    pub fn reset_device(&self) -> Result<(), ErrorCode> {
+    pub fn reset_device(&self) -> Result<(), E> {
         self.spi.transfer_req_resp(&[OP_RESET_ENABLE], &mut [])?;
         self.spi.transfer_req_resp(&[OP_RESET], &mut [])?;
         Ok(())
@@ -257,7 +259,7 @@ impl<S: SpiHost<Error = ErrorCode>> SpiFlash<S> {
         &self.config
     }
 
-    fn wait_for_busy_to_clear(&self) -> Result<(), ErrorCode> {
+    fn wait_for_busy_to_clear(&self) -> Result<(), E> {
         let mut status = Status::new_zeroed();
         loop {
             self.spi
@@ -269,7 +271,7 @@ impl<S: SpiHost<Error = ErrorCode>> SpiFlash<S> {
         }
     }
 
-    fn erase_cmd(&self, start_addr: usize, cmd: &SfCmd) -> Result<(), ErrorCode> {
+    fn erase_cmd(&self, start_addr: usize, cmd: &SfCmd) -> Result<(), E> {
         self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
 
         let mut buf = [0_u8; MAX_PREFIX_LEN];
@@ -282,12 +284,12 @@ impl<S: SpiHost<Error = ErrorCode>> SpiFlash<S> {
     }
 }
 
-impl<S: SpiHost<Error = ErrorCode>> FlashPageSize for SpiFlash<S> {
+impl<S: SpiHost> FlashPageSize for SpiFlash<S> {
     const PAGE_SIZE: usize = 4096;
 }
 
-impl<S: SpiHost<Error = ErrorCode>> Flash for SpiFlash<S> {
-    type Error = ErrorCode;
+impl<E: From<ErrorCode>, S: SpiHost<Error = E>> Flash for SpiFlash<S> {
+    type Error = E;
     fn page_size(&self) -> PowerOf2Usize {
         const { PowerOf2Usize::new(Self::PAGE_SIZE).unwrap() }
     }
@@ -295,11 +297,7 @@ impl<S: SpiHost<Error = ErrorCode>> Flash for SpiFlash<S> {
         self.config.size
     }
 
-    fn read(
-        &self,
-        start_addr: usize,
-        buf: &mut [u8],
-    ) -> Result<(), mutask_types::error::ErrorCode> {
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
         read_common(
             &self.spi,
             start_addr,
@@ -310,7 +308,7 @@ impl<S: SpiHost<Error = ErrorCode>> Flash for SpiFlash<S> {
             self.config.size.get(),
         )
     }
-    fn program(&self, start_addr: usize, mut data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, mut data: &[u8]) -> Result<(), Self::Error> {
         // A single program transaction must not span 256-byte pages; writes
         // the span multiple pages must be split into multiple chunks.
         const PROGRAM_PAGE_LEN: usize = 256;
@@ -346,27 +344,27 @@ impl<S: SpiHost<Error = ErrorCode>> Flash for SpiFlash<S> {
         }
         Ok(())
     }
-    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), Self::Error> {
         const {
             // Confirm that the page size is indeed 4k, as we are using the erase4k opcode.
             assert!(Self::PAGE_SIZE == 4096);
         }
         if start_addr % Self::PAGE_SIZE != 0 {
-            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
+            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED.into());
         }
         self.check_valid_size(start_addr, Self::PAGE_SIZE)?;
         self.erase_cmd(start_addr, &self.config.erase4k)
     }
 
-    fn erase(&self, mut addr: usize, mut len: usize) -> Result<(), ErrorCode> {
+    fn erase(&self, mut addr: usize, mut len: usize) -> Result<(), Self::Error> {
         const {
             assert!(Self::PAGE_SIZE == 4096);
         }
         if addr % Self::PAGE_SIZE != 0 {
-            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED);
+            return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED.into());
         }
         if len % Self::PAGE_SIZE != 0 {
-            return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED);
+            return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED.into());
         }
         self.check_valid_size(addr, len)?;
         while len > 0 {
@@ -487,9 +485,9 @@ impl<'a, S: SpiHost> SfdpRandRead<'a, S> {
     }
 }
 const SFDP_MEM_SIZE: usize = 1 << 24;
-impl<S: SpiHost<Error = ErrorCode>> RandomRead for SfdpRandRead<'_, S> {
-    type Error = ErrorCode;
-    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+impl<S: SpiHost<Error: From<ErrorCode>>> RandomRead for SfdpRandRead<'_, S> {
+    type Error = S::Error;
+    fn read(&mut self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
         read_common(
             self.spi,
             start_addr,
@@ -505,20 +503,20 @@ impl<S: SpiHost<Error = ErrorCode>> RandomRead for SfdpRandRead<'_, S> {
     }
 }
 
-fn read_common(
-    spi: &impl SpiHost<Error = ErrorCode>,
+fn read_common<S: SpiHost<Error: From<ErrorCode>>>(
+    spi: &S,
     start_addr: usize,
     buf: &mut [u8],
     opcode: u8,
     width: SpiTxnWidth,
     addr_size: AddressingMode,
     src_total_len: usize,
-) -> Result<(), ErrorCode> {
+) -> Result<(), S::Error> {
     let Some(end_addr) = start_addr.checked_add(buf.len()) else {
-        return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
+        return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS.into());
     };
     if end_addr > src_total_len {
-        return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
+        return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS.into());
     }
     let mut cmd_buf = [0; MAX_PREFIX_LEN];
     let cmd_buf = addr_size.write_prefix(&mut cmd_buf, opcode, start_addr)?;

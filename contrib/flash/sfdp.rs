@@ -1590,8 +1590,8 @@ pub struct SfdpReader<R: RandomRead> {
     _4b_instructions_header: Option<ParameterHeader>,
 }
 
-impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
-    pub fn new(reader: R) -> Result<Self, ErrorCode> {
+impl<R: RandomRead<Error: From<ErrorCode>>> SfdpReader<R> {
+    pub fn new(reader: R) -> Result<Self, R::Error> {
         let mut sfdp_reader = Self {
             reader,
             basic_flash_header: None,
@@ -1601,13 +1601,13 @@ impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
         Ok(sfdp_reader)
     }
 
-    pub fn header(&mut self) -> Result<SfdpHeader, ErrorCode> {
+    pub fn header(&mut self) -> Result<SfdpHeader, R::Error> {
         let mut header = SfdpHeader::new_zeroed();
         self.reader.read(0, header.as_mut_bytes())?;
         Ok(header)
     }
 
-    pub fn parameter_header(&mut self, index: u8) -> Result<ParameterHeader, ErrorCode> {
+    pub fn parameter_header(&mut self, index: u8) -> Result<ParameterHeader, R::Error> {
         let mut parameter_header = ParameterHeader::new_zeroed();
         self.reader.read(
             size_of::<SfdpHeader>() * (index as usize + 1),
@@ -1616,13 +1616,13 @@ impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
         Ok(parameter_header)
     }
 
-    fn parse_headers(&mut self) -> Result<(), ErrorCode> {
+    fn parse_headers(&mut self) -> Result<(), R::Error> {
         let sfdp_header = self.header()?;
         if !sfdp_header.sig.is_valid() {
-            return Err(error::FLASH_GENERIC_SFDP_INVALID_SIGNATURE);
+            return Err(error::FLASH_GENERIC_SFDP_INVALID_SIGNATURE.into());
         }
         if sfdp_header.major_rev != 1 {
-            return Err(error::FLASH_GENERIC_SFDP_UNSUPPORTED_HEADER_MAJOR_REV);
+            return Err(error::FLASH_GENERIC_SFDP_UNSUPPORTED_HEADER_MAJOR_REV.into());
         }
 
         // TODO: Use the most up to date version we support
@@ -1655,7 +1655,7 @@ impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
 
     fn read_table<T: Sized + FromZeros + IntoBytes + FromBytes + ParameterTable>(
         &mut self,
-    ) -> Result<HeaderAndTable<T>, ErrorCode> {
+    ) -> Result<HeaderAndTable<T>, R::Error> {
         let Some(parameter_header) = (match T::FUNCTION {
             FunctionSpecificParameterTableIdAssignments::BASIC_FLASH => self.basic_flash_header,
             FunctionSpecificParameterTableIdAssignments::_4B_ADDRESS_INSTRUCTION_TABLE => {
@@ -1663,7 +1663,7 @@ impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
             }
             _ => unreachable!(),
         }) else {
-            return Err(error::FLASH_GENERIC_SFDP_NO_VALID_PARAMETER_HEADER_FOUND);
+            return Err(error::FLASH_GENERIC_SFDP_NO_VALID_PARAMETER_HEADER_FOUND.into());
         };
         let mut table_inner = T::new_zeroed();
 
@@ -1680,13 +1680,13 @@ impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
         parameter_header: ParameterHeader,
         min_bytes: usize,
         target_slice: &mut [u8],
-    ) -> Result<(), ErrorCode> {
+    ) -> Result<(), R::Error> {
         let bytes_len = (parameter_header.len_in_dwords as usize)
             .checked_mul(size_of::<u32>())
             .ok_or(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_LONG)?
             .min(target_slice.len());
         if bytes_len < min_bytes {
-            return Err(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT);
+            return Err(error::FLASH_GENERIC_SFDP_PARAMETERS_TOO_SHORT.into());
         }
 
         self.reader.read(
@@ -1698,13 +1698,13 @@ impl<R: RandomRead<Error = ErrorCode>> SfdpReader<R> {
 
     pub fn basic_flash_parameters(
         &mut self,
-    ) -> Result<HeaderAndTable<BasicFlashParameterTable>, ErrorCode> {
+    ) -> Result<HeaderAndTable<BasicFlashParameterTable>, R::Error> {
         self.read_table::<BasicFlashParameterTable>()
     }
 
     pub fn _4b_instructions_parameters(
         &mut self,
-    ) -> Result<HeaderAndTable<_4BInstructionTable>, ErrorCode> {
+    ) -> Result<HeaderAndTable<_4BInstructionTable>, R::Error> {
         self.read_table::<_4BInstructionTable>()
     }
 }
