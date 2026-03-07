@@ -56,53 +56,53 @@ pub struct SfCmd {
 }
 
 impl SfCmd {
-    const READ: Self = Self {
+    pub const READ: Self = Self {
         opcode: OP_READ,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_3Byte,
     };
-    const PROGRAM: Self = Self {
+    pub const PROGRAM: Self = Self {
         opcode: OP_PROGRAM,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_3Byte,
     };
-    const ERASE: Self = Self {
+    pub const ERASE: Self = Self {
         opcode: OP_ERASE_4K,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_3Byte,
     };
-    const READ4B: Self = Self {
+    pub const READ4B: Self = Self {
         opcode: OP_READ4B,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_4Byte,
     };
-    const PROGRAM4B: Self = Self {
+    pub const PROGRAM4B: Self = Self {
         opcode: OP_PROGRAM4B,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_4Byte,
     };
-    const ERASE4B: Self = Self {
+    pub const ERASE4B: Self = Self {
         opcode: OP_ERASE4B_4K,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_4Byte,
     };
-    const ERASE64K: Self = Self {
+    pub const ERASE64K: Self = Self {
         opcode: OP_ERASE_64K,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_3Byte,
     };
-    const ERASE4B_64K: Self = Self {
+    pub const ERASE4B_64K: Self = Self {
         opcode: OP_ERASE4B_64K,
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_4Byte,
     };
-    const QREAD4B: Self = Self {
+    pub const QREAD4B: Self = Self {
         opcode: OP_QREAD4B,
         width: SpiTxnWidth::QUAD,
         addr_mode: AddressingMode::_4ByteWithDummy,
     };
-    const _QPROGRAM4B: Self = Self {
-        opcode: _OP_QPROGRAM4B,
+    pub const QPROGRAM4B: Self = Self {
+        opcode: OP_QPROGRAM4B,
         width: SpiTxnWidth::QUAD,
         addr_mode: AddressingMode::_4ByteWithDummy,
     };
@@ -116,7 +116,7 @@ pub struct SpiFlashConfig {
 
     /// The total size of the flash in bytes
     pub size: NonZero<usize>,
-    quad_enable_req: Option<QuadEnableRequirements>,
+    pub quad_enable_req: Option<QuadEnableRequirements>,
 }
 impl SpiFlashConfig {
     pub fn from_sfdp_conservative<R: RandomRead<Error: From<ErrorCode>>>(
@@ -470,7 +470,7 @@ const OP_ERASE_64K: u8 = 0xD8;
 const OP_ERASE4B_64K: u8 = 0xDC;
 const OP_PROGRAM: u8 = 0x02;
 const OP_PROGRAM4B: u8 = 0x12;
-const _OP_QPROGRAM4B: u8 = 0x34;
+const OP_QPROGRAM4B: u8 = 0x34;
 const OP_SFDP_READ: u8 = 0x5a;
 const OP_RESET_ENABLE: u8 = 0x66;
 const OP_RESET: u8 = 0x99;
