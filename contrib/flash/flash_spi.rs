@@ -255,6 +255,16 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SpiFlash<S> {
         Ok(())
     }
 
+    pub fn read_jedec_id(&self, buf: &mut [u8]) -> Result<(), E> {
+        self.spi.transfer_req_resp(&[OP_READ_JEDEC_ID], buf)
+    }
+    pub fn sfdp_bytes(&self) -> SfdpRandRead<'_, S> {
+        SfdpRandRead::new(&self.spi)
+    }
+    pub fn sfdp(&self) -> Result<SfdpReader<SfdpRandRead<'_, S>>, E> {
+        SfdpReader::new(self.sfdp_bytes())
+    }
+
     pub fn config(&self) -> &SpiFlashConfig {
         &self.config
     }
@@ -474,6 +484,7 @@ const OP_QPROGRAM4B: u8 = 0x34;
 const OP_SFDP_READ: u8 = 0x5a;
 const OP_RESET_ENABLE: u8 = 0x66;
 const OP_RESET: u8 = 0x99;
+const OP_READ_JEDEC_ID: u8 = 0x9f;
 
 /// A RandomRead implementation that can be used to access SFDP bytes.
 pub struct SfdpRandRead<'a, S: SpiHost> {
