@@ -269,6 +269,13 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SpiFlash<S> {
         &self.config
     }
 
+    /// Erase the entire chip.
+    pub fn erase_all(&self) -> Result<(), E> {
+        self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
+        self.spi.transfer_req_resp(&[OP_CHIP_ERASE], &mut [])?;
+        self.wait_for_busy_to_clear()
+    }
+
     fn wait_for_busy_to_clear(&self) -> Result<(), E> {
         let mut status = Status::new_zeroed();
         loop {
@@ -474,6 +481,7 @@ const OP_WR_STATUS: u8 = 0x01;
 const OP_READ: u8 = 0x03;
 const OP_READ4B: u8 = 0x13;
 const OP_QREAD4B: u8 = 0x6C;
+const OP_CHIP_ERASE: u8 = 0xC7;
 const OP_ERASE_4K: u8 = 0x20;
 const OP_ERASE4B_4K: u8 = 0x21;
 const OP_ERASE_64K: u8 = 0xD8;
@@ -1331,6 +1339,44 @@ mod test {
             assert_eq!(log[offset + 1].tx, expected_tx);
             assert_eq!(log[offset + 2].tx, vec![OP_STATUS, 0x00]);
         }
+    }
+
+    #[test]
+    fn test_erase_all() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(128 * KIB));
+
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response((&[OP_CHIP_ERASE]).into(), (&[]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_WIP]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.erase_all().unwrap();
+
+        let log = fake_spi.log();
+        let log = &log[(log.len() - 4)..];
+        assert_eq!(
+            log,
+            &[
+                FakeSpiTransfer {
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_CHIP_ERASE],
+                    rx: vec![0x00]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, 0x01]
+                },
+                FakeSpiTransfer {
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0, 0x00]
+                },
+            ]
+        );
     }
 
     #[test]
