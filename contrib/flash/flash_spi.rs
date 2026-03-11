@@ -97,15 +97,25 @@ impl SfCmd {
         width: SpiTxnWidth::STANDARD,
         addr_mode: AddressingMode::_4Byte,
     };
+    pub const QREAD: Self = Self {
+        opcode: OP_QREAD,
+        width: SpiTxnWidth::QUAD,
+        addr_mode: AddressingMode::_3ByteWithDummy,
+    };
     pub const QREAD4B: Self = Self {
         opcode: OP_QREAD4B,
         width: SpiTxnWidth::QUAD,
         addr_mode: AddressingMode::_4ByteWithDummy,
     };
+    pub const QPROGRAM: Self = Self {
+        opcode: OP_QPROGRAM,
+        width: SpiTxnWidth::QUAD,
+        addr_mode: AddressingMode::_3Byte,
+    };
     pub const QPROGRAM4B: Self = Self {
         opcode: OP_QPROGRAM4B,
         width: SpiTxnWidth::QUAD,
-        addr_mode: AddressingMode::_4ByteWithDummy,
+        addr_mode: AddressingMode::_4Byte,
     };
 }
 
@@ -488,6 +498,7 @@ const OP_WRITE_EN: u8 = 0x06;
 const OP_WR_STATUS: u8 = 0x01;
 const OP_WR_EAR: u8 = 0xC5;
 const OP_READ: u8 = 0x03;
+const OP_QREAD: u8 = 0x6B;
 const OP_READ4B: u8 = 0x13;
 const OP_QREAD4B: u8 = 0x6C;
 const OP_CHIP_ERASE: u8 = 0xC7;
@@ -496,6 +507,7 @@ const OP_ERASE4B_4K: u8 = 0x21;
 const OP_ERASE_64K: u8 = 0xD8;
 const OP_ERASE4B_64K: u8 = 0xDC;
 const OP_PROGRAM: u8 = 0x02;
+const OP_QPROGRAM: u8 = 0x32;
 const OP_PROGRAM4B: u8 = 0x12;
 const OP_QPROGRAM4B: u8 = 0x34;
 const OP_SFDP_READ: u8 = 0x5a;
@@ -913,6 +925,109 @@ mod test {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn test_qread_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 8 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * MIB));
+        fake_spi.preprogram_data_response(
+            (&[OP_QREAD, 0x12, 0x34, 0x56, 0x00]).into(),
+            b"Hello World!".into(),
+        );
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        flash.config.read = SfCmd::QREAD;
+        let mut buf = [0x55_u8; 12];
+        flash.read(0x12_3456, &mut buf).unwrap();
+        assert_eq!(&buf, b"Hello World!");
+        assert_eq!(
+            flash.read(0x1234_5678, &mut buf),
+            Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)
+        );
+        assert_eq!(
+            flash.read(8 * MIB, &mut buf),
+            Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)
+        );
+    }
+
+    #[test]
+    fn test_qread_4b() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 32 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
+        fake_spi.preprogram_data_response(
+            (&[OP_QREAD4B, 0x01, 0x23, 0x45, 0x67, 0x00]).into(),
+            b"World".into(),
+        );
+        fake_spi.preprogram_data_response(
+            (&[OP_QREAD4B, 0x00, 0x12, 0x34, 0x56, 0x00]).into(),
+            b"Hello".into(),
+        );
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        flash.config.read = SfCmd::QREAD4B;
+        let mut buf = [0x55_u8; 5];
+        flash.read(0x0012_3456, &mut buf).unwrap();
+        assert_eq!(&buf, b"Hello");
+        flash.read(0x0123_4567, &mut buf).unwrap();
+        assert_eq!(&buf, b"World");
+    }
+
+    #[test]
+    fn test_qread_streaming() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 32 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
+        fake_spi.preprogram_data_response(
+            (&[OP_QREAD4B, 0x01, 0x23, 0x45, 0x67, 0x00]).into(),
+            b"World".into(),
+        );
+        fake_spi.preprogram_data_response(
+            (&[OP_QREAD4B, 0x00, 0x12, 0x34, 0x56, 0x00]).into(),
+            b"Hello".into(),
+        );
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        flash.config.read = SfCmd::QREAD4B;
+
+        flash
+            .streaming_read(0x0012_3456, NonZero::new(5).unwrap(), |data| {
+                assert_eq!(&&**data, b"Hello");
+            })
+            .unwrap();
+
+        flash
+            .streaming_read(0x0123_4567, NonZero::new(5).unwrap(), |data| {
+                assert_eq!(&&**data, b"World");
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn test_qread_streaming_chunks() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 32 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
+
+        let reply: Vec<u8> = std::iter::repeat([b'B', b'E', b'E', b'F'])
+            .flatten()
+            .take(200)
+            .collect();
+
+        fake_spi.preprogram_data_response(
+            (&[OP_QREAD4B, 0x00, 0x12, 0x34, 0x56, 0x00]).into(),
+            reply.clone().into(),
+        );
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+        flash.config.read = SfCmd::QREAD4B;
+
+        let mut expected = reply.chunks(64);
+        flash
+            .streaming_read(0x0012_3456, NonZero::new(reply.len()).unwrap(), |data| {
+                assert_eq!(expected.next().unwrap(), &**data);
+            })
+            .unwrap();
+
+        assert_eq!(expected.next(), None);
     }
 
     #[test]
@@ -1638,6 +1753,115 @@ mod test {
     }
 
     #[test]
+    fn test_qprogram_3b() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 8 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * MIB));
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response(
+            (&[OP_QPROGRAM, 0x74, 0x11, 0x40, 0xba, 0x5e, 0xba, 0x11]).into(),
+            (&[]).into(),
+        );
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_WIP]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.config.program = SfCmd::QPROGRAM;
+        flash.program(0x74_1140, &[0xba, 0x5e, 0xba, 0x11]).unwrap();
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 4..],
+            &[
+                FakeSpiTransfer {
+                    // write-enable
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00],
+                },
+                FakeSpiTransfer {
+                    // program
+                    tx: vec![OP_QPROGRAM, 0x74, 0x11, 0x40, 0xba, 0x5e, 0xba, 0x11],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0, WIP=1
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_WIP],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0,WIP=0
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_READY],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_qprogram_4b() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 128 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(128 * MIB));
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response(
+            (&[
+                OP_QPROGRAM4B,
+                0x02,
+                0x74,
+                0x11,
+                0x40,
+                0xba,
+                0x5e,
+                0xba,
+                0x11,
+            ])
+                .into(),
+            (&[]).into(),
+        );
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_WIP]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.config.program = SfCmd::QPROGRAM4B;
+        flash
+            .program(0x0274_1140, &[0xba, 0x5e, 0xba, 0x11])
+            .unwrap();
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 4..],
+            &[
+                FakeSpiTransfer {
+                    // write-enable
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00],
+                },
+                FakeSpiTransfer {
+                    // program
+                    tx: vec![
+                        OP_QPROGRAM4B,
+                        0x02,
+                        0x74,
+                        0x11,
+                        0x40,
+                        0xba,
+                        0x5e,
+                        0xba,
+                        0x11
+                    ],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0, WIP=1
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_WIP],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0,WIP=0
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_READY],
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn test_program_last_byte() {
         let mut fake_spi = FakeSpiHost::new();
         // 8 MiB flash
@@ -1727,6 +1951,118 @@ mod test {
                 FakeSpiTransfer {
                     // program start of next page
                     tx: vec![OP_PROGRAM, 0x74, 0x12, 0x00, 0x11],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0, WIP=1
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_WIP],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0,WIP=0
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_READY],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_qprogram_last_byte() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 8 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * MIB));
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response(
+            (&[OP_QPROGRAM, 0x7f, 0xff, 0xff, 0x42]).into(),
+            (&[]).into(),
+        );
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.config.program = SfCmd::QPROGRAM;
+        flash.program(0x7f_ffff, &[0x42]).unwrap();
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 3..],
+            &[
+                FakeSpiTransfer {
+                    // write-enable
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00],
+                },
+                FakeSpiTransfer {
+                    // program
+                    tx: vec![OP_QPROGRAM, 0x7f, 0xff, 0xff, 0x42],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0,WIP=0
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_READY],
+                },
+            ]
+        );
+        // Programming past the end of the flash should result in an error
+        assert_eq!(
+            flash.program(0x7f_ffff, &[0x42, 0x42]),
+            Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS)
+        );
+    }
+
+    #[test]
+    fn test_qprogram_spans_pages() {
+        let mut fake_spi = FakeSpiHost::new();
+        // 8 MiB flash
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * MIB));
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response(
+            (&[OP_QPROGRAM, 0x74, 0x11, 0xfd, 0xba, 0x5e, 0xba]).into(),
+            (&[]).into(),
+        );
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_WIP]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response(
+            (&[OP_QPROGRAM, 0x74, 0x12, 0x00, 0x11]).into(),
+            (&[]).into(),
+        );
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_WIP]).into());
+        fake_spi.preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+
+        let mut flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.config.program = SfCmd::QPROGRAM;
+        flash.program(0x74_11fd, &[0xba, 0x5e, 0xba, 0x11]).unwrap();
+        assert_eq!(
+            &fake_spi.log()[fake_spi.log().len() - 8..],
+            &[
+                FakeSpiTransfer {
+                    // write-enable
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00],
+                },
+                FakeSpiTransfer {
+                    // program end of first page
+                    tx: vec![OP_QPROGRAM, 0x74, 0x11, 0xfd, 0xba, 0x5e, 0xba],
+                    rx: vec![0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0, WIP=1
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_WIP],
+                },
+                FakeSpiTransfer {
+                    // get-status: WRITE_EN=0,WIP=0
+                    tx: vec![OP_STATUS, 0x00],
+                    rx: vec![0x00, STATUS_READY],
+                },
+                FakeSpiTransfer {
+                    // write-enable
+                    tx: vec![OP_WRITE_EN],
+                    rx: vec![0x00],
+                },
+                FakeSpiTransfer {
+                    // program start of next page
+                    tx: vec![OP_QPROGRAM, 0x74, 0x12, 0x00, 0x11],
                     rx: vec![0x00, 0x00, 0x00, 0x00, 0x00],
                 },
                 FakeSpiTransfer {
