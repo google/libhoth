@@ -20,7 +20,6 @@ rust_library(
     crate_name = "mutask_zerocopy_file",
     visibility = ["//visibility:public"],
     deps = [
-        "//third_party:anyhow",
         "//third_party:zerocopy",
     ],
 )

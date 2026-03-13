@@ -17,12 +17,10 @@
 
 use std::fs::File;
 use std::io::Read;
+use std::io::{self};
 use std::mem::size_of;
 use std::path::Path;
 
-use anyhow::Context;
-use anyhow::Result;
-use anyhow::anyhow;
 use zerocopy::FromBytes;
 use zerocopy::Immutable;
 use zerocopy::IntoBytes;
@@ -39,24 +37,30 @@ use zerocopy::IntoBytes;
 /// - The file's content is smaller than the size of `S`.
 /// - The file's content is larger than the size of `S`.
 /// - The data read from the file cannot be interpreted as a valid `S`.
-pub fn zerocopy_read_file<S: FromBytes + IntoBytes>(path: &Path) -> Result<S> {
-    let ctx = || {
-        format!(
-            "while reading {} from file {:?}",
-            std::any::type_name::<S>(),
-            path
+pub fn zerocopy_read_file<S: FromBytes + IntoBytes>(path: &Path) -> io::Result<S> {
+    let wrap_err = |e: io::Error| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "while reading {} from file {:?}: {}",
+                std::any::type_name::<S>(),
+                path,
+                e
+            ),
         )
     };
     let mut result = S::new_zeroed();
-    let mut file = File::open(path).with_context(ctx)?;
-    file.read_exact(result.as_mut_bytes()).with_context(ctx)?;
+    let mut file = File::open(path).map_err(wrap_err)?;
+    file.read_exact(result.as_mut_bytes()).map_err(wrap_err)?;
     let mut last = 0_u8;
-    if file.read(last.as_mut_bytes()).with_context(ctx)? != 0 {
-        return Err(anyhow!(
-            "file is larger than expected for {} (expected {} bytes)",
-            std::any::type_name::<S>(),
-            size_of::<S>()
-        ));
+    if file.read(last.as_mut_bytes()).map_err(wrap_err)? != 0 {
+        return Err(wrap_err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "file is larger than expected (expected {} bytes)",
+                size_of::<S>(),
+            ),
+        )));
     }
     Ok(result)
 }
@@ -69,15 +73,18 @@ pub fn zerocopy_read_file<S: FromBytes + IntoBytes>(path: &Path) -> Result<S> {
 /// # Errors
 ///
 /// This function will return an error if the file cannot be created or written
-pub fn zerocopy_write_file<S: Immutable + IntoBytes>(path: &Path, value: &S) -> Result<()> {
-    let ctx = || {
-        format!(
-            "while writing {} to file {:?}",
-            std::any::type_name::<S>(),
-            path
+pub fn zerocopy_write_file<S: Immutable + IntoBytes>(path: &Path, value: &S) -> io::Result<()> {
+    std::fs::write(path, value.as_bytes()).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "while writing {} to file {:?}: {}",
+                std::any::type_name::<S>(),
+                path,
+                e
+            ),
         )
-    };
-    std::fs::write(path, value.as_bytes()).with_context(ctx)
+    })
 }
 
 #[cfg(test)]
@@ -129,7 +136,7 @@ mod test {
         .unwrap();
         temp_dir.assert_error(
             zerocopy_read_file::<TestStruct>(&file_path),
-            "file is larger than expected for mutask_zerocopy_file::test::test::TestStruct (expected 8 bytes)",
+            "while reading mutask_zerocopy_file::test::test::TestStruct from file \"$TEMP/test_struct.bin\": file is larger than expected (expected 8 bytes)",
         );
     }
 }
