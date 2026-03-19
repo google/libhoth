@@ -77,6 +77,7 @@ impl From<ErrorCode> for usize {
     }
 }
 impl uDisplay for ErrorCode {
+    #[inline(never)]
     fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
     where
         W: ufmt::uWrite + ?Sized,
@@ -85,6 +86,7 @@ impl uDisplay for ErrorCode {
     }
 }
 impl uDebug for ErrorCode {
+    #[inline(always)]
     fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
     where
         W: ufmt::uWrite + ?Sized,
