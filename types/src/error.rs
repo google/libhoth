@@ -172,6 +172,7 @@ pub const USER_FAULT_USERLIB_IMPOSSIBLE_RECV_RESULT: ErrorCode = ErrorCode::new_
 pub const USER_FAULT_SERVICE_SEND_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x78b6_000d);
 pub const USER_FAULT_SERVICE_SEND_OP_TOO_LARGE: ErrorCode = ErrorCode::new_const(0x78b6_000e);
 pub const USER_FAULT_INVALID_SOURCE_BUF: ErrorCode = ErrorCode::new_const(0x78b6_000f);
+pub const USER_FAULT_INVALID_DESTINATION_BUF: ErrorCode = ErrorCode::new_const(0x78b6_0010);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
