@@ -30,6 +30,7 @@ use zerocopy::IntoBytes;
 
 use mutask_flash::Flash;
 use mutask_flash::FlashPageSize;
+use mutask_flash::FlashStreamingRead;
 use mutask_io::RandomRead;
 use mutask_sfdp::SfdpReader;
 use mutask_spi::SpiHost;
@@ -400,13 +401,14 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> Flash for SpiFlash<S> {
     }
 }
 
-impl<S: SpiHostExt<Error = ErrorCode>> SpiFlash<S> {
-    pub fn streaming_read(
+impl<S: SpiHostExt<Error = ErrorCode>> FlashStreamingRead for SpiFlash<S> {
+    type Chunk = Aligned<A4, [u8]>;
+    fn streaming_read(
         &self,
         start_addr: usize,
         len: NonZero<usize>,
-        mut f: impl FnMut(&mut Aligned<A4, [u8]>),
-    ) -> Result<(), ErrorCode> {
+        mut f: impl FnMut(&mut Self::Chunk),
+    ) -> Result<(), Self::Error> {
         let Some(end_addr) = start_addr.checked_add(len.into()) else {
             return Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS);
         };

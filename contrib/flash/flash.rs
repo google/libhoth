@@ -69,7 +69,31 @@ pub trait Flash {
         Ok(())
     }
 }
-impl<F: Flash> Flash for &F {
+
+pub trait FlashStreamingRead: Flash {
+    type Chunk: ?Sized + core::ops::Deref<Target = [u8]> + core::ops::DerefMut;
+    fn streaming_read(
+        &self,
+        start_addr: usize,
+        len: NonZero<usize>,
+        f: impl FnMut(&mut Self::Chunk),
+    ) -> Result<(), Self::Error>;
+}
+
+impl<F: ?Sized + FlashStreamingRead> FlashStreamingRead for &F {
+    type Chunk = F::Chunk;
+
+    fn streaming_read(
+        &self,
+        start_addr: usize,
+        len: NonZero<usize>,
+        f: impl FnMut(&mut Self::Chunk),
+    ) -> Result<(), Self::Error> {
+        (**self).streaming_read(start_addr, len, f)
+    }
+}
+
+impl<F: ?Sized + Flash> Flash for &F {
     type Error = F::Error;
     #[inline(always)]
     fn page_size(&self) -> PowerOf2Usize {

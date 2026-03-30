@@ -16,6 +16,7 @@
 
 use core::num::NonZero;
 use mutask_flash::Flash;
+use mutask_flash::FlashStreamingRead;
 use mutask_subtle::PowerOf2Usize;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_ERASE_INVALID_ADDR;
@@ -100,6 +101,23 @@ impl<'a, T: Flash<Error = ErrorCode>> Flash for FlashPartition<'a, T> {
     fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
         self.check_valid_size(start_addr, buf.len())?;
         self.flash.read(self.start_address + start_addr, buf)
+    }
+}
+
+impl<'a, T: Flash<Error = ErrorCode> + FlashStreamingRead> FlashStreamingRead
+    for FlashPartition<'a, T>
+{
+    type Chunk = T::Chunk;
+
+    fn streaming_read(
+        &self,
+        start_addr: usize,
+        len: NonZero<usize>,
+        f: impl FnMut(&mut Self::Chunk),
+    ) -> Result<(), Self::Error> {
+        self.check_valid_size(start_addr, len.get())?;
+        self.flash
+            .streaming_read(self.start_address + start_addr, len, f)
     }
 }
 
