@@ -14,6 +14,7 @@
 
 use mutask_spi::SpiHost;
 use mutask_spi::SpiHostExt;
+use mutask_spi::SpiHostFullDuplex;
 use mutask_spi::SpiOpts;
 use mutask_types::error::ErrorCode;
 use std::borrow::Cow;
@@ -234,10 +235,38 @@ impl SpiHostExt for FakeSpiHost<'_> {
     }
 }
 
+impl SpiHostFullDuplex for FakeSpiHost<'_> {
+    fn read_write(&self, req: &[u8], resp: &mut [u8], _hold_cs: bool) -> Result<(), Self::Error> {
+        let mut response_programs = self.response_programs.borrow_mut();
+        let Some(response_index) = response_programs
+            .iter()
+            .position(|resp| req.starts_with(&resp.prefix))
+        else {
+            panic!("Could not find a transaction with prefix: {req:x?}");
+        };
+
+        let program = response_programs.remove(response_index);
+        match program.response {
+            Response::Data(data) => {
+                resp.copy_from_slice(&data);
+
+                let mut tx = vec![];
+                tx.extend_from_slice(req);
+                let mut rx = vec![];
+                rx.extend_from_slice(&data);
+                self.log.borrow_mut().push(FakeSpiTransfer { tx, rx });
+                Ok(())
+            }
+            Response::Error(err) => Err(err),
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
     use mutask_spi::SpiHost;
     use mutask_spi::SpiHostExt;
+    use mutask_spi::SpiHostFullDuplex;
     use mutask_types::error;
 
     use crate::FakeSpiHost;
@@ -398,5 +427,57 @@ mod test {
         spi.preprogram_data_response(b"hola".into(), "adiós".as_bytes().into());
         spi.preprogram_data_response(b"hi".into(), "goodbye".as_bytes().into());
         spi.transfer_req_resp(b"hi", &mut resp).unwrap();
+    }
+
+    #[test]
+    fn test_read_write_success() {
+        let spi = FakeSpiHost::new();
+        spi.preprogram_data_response(b"hi".into(), b"hello".into());
+        let mut rx = [0; 5];
+        spi.read_write(b"hi", &mut rx, false).unwrap();
+        assert_eq!(b"hello", &rx);
+    }
+
+    #[test]
+    fn test_read_write_multi_success() {
+        let spi = FakeSpiHost::new();
+        spi.preprogram_data_response(b"hi".into(), b"hello".into());
+        spi.preprogram_data_response(b"bye".into(), b"world".into());
+        let mut rx1 = [0; 5];
+        let mut rx2 = [0; 5];
+        spi.read_write(b"hi", &mut rx1, false).unwrap();
+        spi.read_write(b"bye", &mut rx2, false).unwrap();
+        assert_eq!(b"hello", &rx1);
+        assert_eq!(b"world", &rx2);
+    }
+
+    #[test]
+    fn test_read_write_error() {
+        let spi = FakeSpiHost::new();
+        spi.preprogram_error_response(b"hi".into(), error::FLASH_GENERIC_BUSY);
+        let mut rx = [0; 5];
+        assert_eq!(
+            spi.read_write(b"hi", &mut rx, false),
+            Err(error::FLASH_GENERIC_BUSY)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Could not find a transaction with prefix: [68, 69]")]
+    fn test_read_write_panic_on_missing_program() {
+        let spi = FakeSpiHost::new();
+        let mut rx = [0; 5];
+        spi.read_write(b"hi", &mut rx, false).unwrap();
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "source slice length (5) does not match destination slice length (6)"
+    )]
+    fn test_read_write_wrong_response_size() {
+        let spi = FakeSpiHost::new();
+        spi.preprogram_data_response(b"hi".into(), b"hello".into());
+        let mut rx = [0; 6];
+        spi.read_write(b"hi", &mut rx, false).unwrap();
     }
 }

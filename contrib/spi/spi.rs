@@ -69,6 +69,10 @@ pub trait SpiHost {
     }
 }
 
+pub trait SpiHostFullDuplex: SpiHost {
+    fn read_write(&self, req: &[u8], resp: &mut [u8], hold_cs: bool) -> Result<(), Self::Error>;
+}
+
 pub trait SpiHostExt: SpiHost {
     const MAX_CHUNK_LEN: usize;
 
