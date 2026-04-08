@@ -13,7 +13,9 @@
 // limitations under the License.
 
 #![cfg_attr(not(test), no_std)]
+
 use bitfield_struct::bitfield;
+pub use checked_tpm_addr::CheckedTpmAddr;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[repr(u8)]
@@ -336,4 +338,77 @@ pub struct FifoInterfaceId {
 
     #[bits(23)]
     _unimplemented2: u32,
+}
+
+#[bitfield(u32)]
+pub struct TpmAddr {
+    #[bits(12)]
+    pub offset: u16, // identifies the register
+    #[bits(4)]
+    pub locality: u8, // 0-4 define the locality
+    #[bits(8)]
+    pub base: u8, // should always be 0xD4
+    #[bits(8)]
+    _padding: u8,
+}
+
+mod checked_tpm_addr {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug)]
+    pub struct CheckedTpmAddr(TpmAddr);
+
+    impl CheckedTpmAddr {
+        pub fn from_addr(addr: u32) -> Option<Self> {
+            let tpm_addr = TpmAddr::from(addr);
+
+            if tpm_addr.base() != 0xD4 {
+                return None;
+            }
+
+            if tpm_addr.locality() > 4 {
+                return None;
+            }
+
+            Some(Self(tpm_addr))
+        }
+
+        #[inline(always)]
+        pub fn locality(&self) -> Locality {
+            unsafe {
+                // SAFETY:
+                // self.locality is guaranteed to be <= 4 because
+                // it is a pre-condition for creating this type
+                core::hint::assert_unchecked(self.0.locality() <= 4);
+            }
+
+            Locality::try_from(self.0.locality()).unwrap()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    pub use super::*;
+
+    #[test]
+    fn addr_parsing_test() {
+        let tpm_addr = TpmAddr::from(0xD42100);
+        assert_eq!(tpm_addr.base(), 0xD4);
+        assert_eq!(tpm_addr.locality(), 2);
+        assert_eq!(tpm_addr.offset(), 0x100);
+    }
+
+    #[test]
+    fn checked_tpm_addr_test() {
+        // Invalid base
+        assert!(CheckedTpmAddr::from_addr(0xD52100).is_none());
+        // Invalid locality
+        assert!(CheckedTpmAddr::from_addr(0xD45100).is_none());
+
+        assert_eq!(
+            CheckedTpmAddr::from_addr(0xD44000).unwrap().locality(),
+            Locality::L4
+        );
+    }
 }
