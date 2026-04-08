@@ -17,6 +17,81 @@
 use bitfield_struct::bitfield;
 pub use checked_tpm_addr::CheckedTpmAddr;
 
+pub const ACCESS_ADDR: u16 = 0x0000;
+pub const INT_ENABLE_ADDR: u16 = 0x0008;
+pub const INT_VECTOR_ADDR: u16 = 0x000C;
+pub const INT_STATUS_ADDR: u16 = 0x0010;
+pub const INTF_CAPABILITY_ADDR: u16 = 0x0014;
+pub const STS_ADDR: u16 = 0x0018;
+pub const DATA_FIFO_ADDR: u16 = 0x0024;
+pub const INTERFACE_ID_ADDR: u16 = 0x0030;
+pub const XDATA_FIFO_ADDR: u16 = 0x0080;
+pub const DID_VID_ADDR: u16 = 0x0F00;
+pub const RID_ADDR: u16 = 0x0F04;
+
+// End addresses for multi-byte registers (inclusive)
+pub const INT_STATUS_ADDR_END: u16 = INT_STATUS_ADDR + 3;
+pub const INT_ENABLE_ADDR_END: u16 = INT_ENABLE_ADDR + 3;
+pub const STS_ADDR_END: u16 = STS_ADDR + 3;
+pub const INTF_CAPABILITY_ADDR_END: u16 = INTF_CAPABILITY_ADDR + 3;
+pub const INTERFACE_ID_ADDR_END: u16 = INTERFACE_ID_ADDR + 3;
+pub const DID_VID_ADDR_END: u16 = DID_VID_ADDR + 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Register {
+    Access,
+    IntEnable,
+    IntVector,
+    IntStatus,
+    IntfCapability,
+    Sts,
+    DataFifo,
+    InterfaceId,
+    XDataFifo,
+    DidVid,
+    Rid,
+}
+
+impl Register {
+    pub fn from_offset(offset: u16) -> Option<Self> {
+        match offset {
+            // Single-byte registers
+            ACCESS_ADDR => Some(Self::Access),
+            INT_VECTOR_ADDR => Some(Self::IntVector),
+
+            // FIFO stream addresses
+            DATA_FIFO_ADDR => Some(Self::DataFifo),
+            XDATA_FIFO_ADDR => Some(Self::XDataFifo),
+
+            // 4-byte registers mapped by ranges
+            INT_ENABLE_ADDR..=INT_ENABLE_ADDR_END => Some(Self::IntEnable),
+            INT_STATUS_ADDR..=INT_STATUS_ADDR_END => Some(Self::IntStatus),
+            INTF_CAPABILITY_ADDR..=INTF_CAPABILITY_ADDR_END => Some(Self::IntfCapability),
+            STS_ADDR..=STS_ADDR_END => Some(Self::Sts),
+            INTERFACE_ID_ADDR..=INTERFACE_ID_ADDR_END => Some(Self::InterfaceId),
+            DID_VID_ADDR..=DID_VID_ADDR_END => Some(Self::DidVid),
+            RID_ADDR => Some(Self::Rid),
+            _ => None,
+        }
+    }
+
+    pub fn offset(&self) -> u16 {
+        match self {
+            Self::Access => ACCESS_ADDR,
+            Self::IntVector => INT_VECTOR_ADDR,
+            Self::DataFifo => DATA_FIFO_ADDR,
+            Self::XDataFifo => XDATA_FIFO_ADDR,
+            Self::IntEnable => INT_ENABLE_ADDR,
+            Self::IntStatus => INT_STATUS_ADDR,
+            Self::IntfCapability => INTF_CAPABILITY_ADDR,
+            Self::Sts => STS_ADDR,
+            Self::InterfaceId => INTERFACE_ID_ADDR,
+            Self::DidVid => DID_VID_ADDR,
+            Self::Rid => RID_ADDR,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[repr(u8)]
 pub enum Locality {
@@ -370,6 +445,7 @@ mod checked_tpm_addr {
                 return None;
             }
 
+            Register::from_offset(tpm_addr.offset())?;
             Some(Self(tpm_addr))
         }
 
@@ -383,6 +459,20 @@ mod checked_tpm_addr {
             }
 
             Locality::try_from(self.0.locality()).unwrap()
+        }
+
+        #[inline(always)]
+        pub fn register(&self) -> Register {
+            unsafe {
+                // SAFETY:
+                // self.register is guaranteed to be valid because
+                // it is a pre-condition for creating this type
+                Register::from_offset(self.0.offset()).unwrap_unchecked()
+            }
+        }
+
+        pub fn offset(&self) -> u16 {
+            self.0.offset()
         }
     }
 }
@@ -405,10 +495,31 @@ mod tests {
         assert!(CheckedTpmAddr::from_addr(0xD52100).is_none());
         // Invalid locality
         assert!(CheckedTpmAddr::from_addr(0xD45100).is_none());
-
+        // Invalid register
+        assert!(CheckedTpmAddr::from_addr(0xD44F08).is_none());
         assert_eq!(
             CheckedTpmAddr::from_addr(0xD44000).unwrap().locality(),
             Locality::L4
         );
+        assert_eq!(
+            CheckedTpmAddr::from_addr(0xD44F04).unwrap().register(),
+            Register::Rid
+        );
+        assert_eq!(
+            CheckedTpmAddr::from_addr(0xD44011).unwrap().register(),
+            Register::IntStatus
+        );
+        assert_eq!(CheckedTpmAddr::from_addr(0xD44011).unwrap().offset(), 0x011);
+    }
+
+    #[test]
+    fn register_addr_back_forth_test() {
+        // Walk the whole address space and make sure conversions
+        // of enum <=> address back and forth match
+        for offset in 0..0x1000 {
+            if let Some(tpm_addr) = Register::from_offset(offset) {
+                assert_eq!(tpm_addr.offset(), offset & !3);
+            }
+        }
     }
 }
