@@ -20,6 +20,7 @@ rust_library(
         "lib.rs",
     ],
     crate_name = "mutask_block_on",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:tokio",

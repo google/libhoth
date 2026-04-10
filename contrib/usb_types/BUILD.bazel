@@ -22,6 +22,7 @@ rust_library(
         "lib.rs",
     ],
     crate_name = "mutask_usb_types",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:aligned",
@@ -33,6 +34,7 @@ rust_library(
 rust_test(
     name = "usb_types_test",
     crate = ":usb_types",
+    edition = "2024",
     rustc_flags = [
         "-C",
         "debug-assertions",

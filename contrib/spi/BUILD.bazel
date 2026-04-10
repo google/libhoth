@@ -20,6 +20,7 @@ rust_library(
         "spi.rs",
     ],
     crate_name = "mutask_spi",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:aligned",
@@ -33,6 +34,7 @@ rust_library(
         "spi_fake.rs",
     ],
     crate_name = "mutask_spi_fake",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         ":spi",
@@ -43,4 +45,5 @@ rust_library(
 rust_test(
     name = "spi_fake_test",
     crate = ":spi_fake",
+    edition = "2024",
 )

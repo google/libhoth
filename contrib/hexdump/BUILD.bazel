@@ -18,6 +18,7 @@ rust_library(
     name = "hexdump",
     srcs = glob(["*.rs"]),
     crate_name = "mutask_hexdump",
+    edition = "2024",
     visibility = ["//visibility:public"],
 )
 
@@ -25,6 +26,7 @@ rust_test(
     name = "hexdump_test",
     compile_data = glob(["testdata/**"]),
     crate = ":hexdump",
+    edition = "2024",
     deps = [
         "//contrib/golden",
     ],

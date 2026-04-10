@@ -18,6 +18,7 @@ rust_library(
     name = "usb_stack",
     srcs = glob(["**/*.rs"]),
     crate_name = "mutask_usb_stack",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:aligned",
@@ -30,6 +31,7 @@ rust_library(
 rust_test(
     name = "usb_stack_test",
     crate = ":usb_stack",
+    edition = "2024",
     rustc_flags = [
         "-C",
         "debug-assertions",

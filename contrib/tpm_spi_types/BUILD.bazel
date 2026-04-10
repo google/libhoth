@@ -20,6 +20,7 @@ rust_library(
         "lib.rs",
     ],
     crate_name = "mutask_tpm_spi_types",
+    edition = "2024",
     proc_macro_deps = [
         "//third_party:bitfield_struct",
     ],

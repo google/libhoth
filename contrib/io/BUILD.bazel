@@ -20,6 +20,7 @@ rust_library(
         "io.rs",
     ],
     crate_name = "mutask_io",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "@mutask//types",
@@ -29,6 +30,7 @@ rust_library(
 rust_test(
     name = "io_test",
     crate = ":io",
+    edition = "2024",
 )
 
 rust_library(
@@ -37,6 +39,7 @@ rust_library(
         "fifostream.rs",
     ],
     crate_name = "mutask_fifostream",
+    edition = "2024",
     proc_macro_deps = [
         "//third_party:zerocopy_derive",
     ],
@@ -49,4 +52,5 @@ rust_library(
 rust_test(
     name = "fifostream_test",
     crate = ":fifostream",
+    edition = "2024",
 )

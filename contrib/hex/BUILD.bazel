@@ -20,6 +20,7 @@ rust_library(
         "lib.rs",
     ],
     crate_name = "mutask_hex",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:ufmt",
@@ -29,6 +30,7 @@ rust_library(
 rust_test(
     name = "hex_test",
     crate = ":hex",
+    edition = "2024",
 )
 
 rust_doc_test(

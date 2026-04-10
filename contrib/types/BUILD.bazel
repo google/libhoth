@@ -21,10 +21,12 @@ rust_library(
         "lib.rs",
     ],
     crate_name = "mutask_contrib_types",
+    edition = "2024",
     visibility = ["//visibility:public"],
 )
 
 rust_test(
     name = "contrib_types_test",
     crate = ":types",
+    edition = "2024",
 )

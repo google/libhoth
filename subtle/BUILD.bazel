@@ -20,6 +20,7 @@ rust_library(
         "src/**/*.rs",
     ]),
     crate_name = "mutask_subtle",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:aligned",
@@ -30,6 +31,7 @@ rust_library(
 rust_test(
     name = "subtle-test",
     crate = ":subtle",
+    edition = "2024",
 )
 
 rust_doc_test(

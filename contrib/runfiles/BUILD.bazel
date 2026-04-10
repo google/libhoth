@@ -20,6 +20,7 @@ rust_library(
         "lib.rs",
     ],
     crate_name = "mutask_runfiles",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "@rules_rust//tools/runfiles",
@@ -30,4 +31,5 @@ rust_test(
     name = "runfiles_test",
     crate = ":runfiles",
     data = ["lib.rs"],
+    edition = "2024",
 )

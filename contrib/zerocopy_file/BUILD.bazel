@@ -18,6 +18,7 @@ rust_library(
     name = "zerocopy_file",
     srcs = glob(["**/*.rs"]),
     crate_name = "mutask_zerocopy_file",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:zerocopy",
@@ -27,6 +28,7 @@ rust_library(
 rust_test(
     name = "zerocopy_file_test",
     crate = ":zerocopy_file",
+    edition = "2024",
     proc_macro_deps = [
         "//third_party:zerocopy_derive",
     ],

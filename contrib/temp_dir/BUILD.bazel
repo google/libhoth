@@ -19,6 +19,7 @@ rust_library(
     testonly = 1,
     srcs = ["temp_dir.rs"],
     crate_name = "mutask_temp_dir",
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:anyhow",
@@ -28,6 +29,7 @@ rust_library(
 rust_test(
     name = "temp_dir_test",
     crate = ":temp_dir",
+    edition = "2024",
     rustc_flags = [
         "-C",
         "debug-assertions",
