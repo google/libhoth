@@ -270,6 +270,12 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SpiFlash<S> {
         &self.config
     }
 
+    pub fn set_ear(&self, bank: u8) -> Result<(), E> {
+        self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
+        self.spi.transfer_req_resp(&[OP_WR_EAR, bank], &mut [])?;
+        Ok(())
+    }
+
     /// Erase the entire chip.
     pub fn erase_all(&self) -> Result<(), E> {
         self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
@@ -480,6 +486,7 @@ pub struct Status {
 const OP_STATUS: u8 = 0x05;
 const OP_WRITE_EN: u8 = 0x06;
 const OP_WR_STATUS: u8 = 0x01;
+const OP_WR_EAR: u8 = 0xC5;
 const OP_READ: u8 = 0x03;
 const OP_READ4B: u8 = 0x13;
 const OP_QREAD4B: u8 = 0x6C;
@@ -1734,6 +1741,16 @@ mod test {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn test_set_ear() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(128 * MIB));
+        fake_spi.preprogram_data_response((&[OP_WRITE_EN]).into(), (&[]).into());
+        fake_spi.preprogram_data_response((&[OP_WR_EAR, 0x02]).into(), (&[]).into());
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi.clone()).unwrap();
+        flash.set_ear(0x02).unwrap();
     }
 
     #[test]
