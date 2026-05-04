@@ -18,7 +18,6 @@ use core::num::NonZero;
 use mutask_flash::Flash;
 use mutask_flash::FlashStreamingRead;
 use mutask_subtle::PowerOf2Usize;
-use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_ERASE_INVALID_ADDR;
 use mutask_types::error::FLASH_GENERIC_INVALID_SIZE;
 
@@ -32,7 +31,7 @@ pub struct FlashPartition<'a, T: Flash> {
     size_in_bytes: NonZero<usize>,
 }
 
-impl<'a, T: Flash<Error = ErrorCode>> FlashPartition<'a, T> {
+impl<'a, T: Flash> FlashPartition<'a, T> {
     /// Creates a new `FlashPartition`.
     ///
     /// # Arguments
@@ -45,22 +44,18 @@ impl<'a, T: Flash<Error = ErrorCode>> FlashPartition<'a, T> {
     ///
     /// A `Result` containing the new `FlashPartition` or an `ErrorCode` if the
     /// partition is invalid (e.g., extends beyond the end of the flash device).
-    pub fn new(
-        flash: &'a T,
-        start_address: usize,
-        size_in_bytes: usize,
-    ) -> Result<Self, ErrorCode> {
+    pub fn new(flash: &'a T, start_address: usize, size_in_bytes: usize) -> Result<Self, T::Error> {
         let Some(size_in_bytes) = NonZero::new(size_in_bytes) else {
-            return Err(FLASH_GENERIC_INVALID_SIZE);
+            return Err(FLASH_GENERIC_INVALID_SIZE.into());
         };
         let page_size = flash.page_size().get();
 
         if start_address % page_size != 0 {
-            return Err(FLASH_GENERIC_ERASE_INVALID_ADDR);
+            return Err(FLASH_GENERIC_ERASE_INVALID_ADDR.into());
         }
 
         if size_in_bytes.get() % page_size != 0 {
-            return Err(FLASH_GENERIC_INVALID_SIZE);
+            return Err(FLASH_GENERIC_INVALID_SIZE.into());
         }
 
         flash.check_valid_size(start_address, size_in_bytes.get())?;
@@ -73,8 +68,8 @@ impl<'a, T: Flash<Error = ErrorCode>> FlashPartition<'a, T> {
     }
 }
 
-impl<'a, T: Flash<Error = ErrorCode>> Flash for FlashPartition<'a, T> {
-    type Error = ErrorCode;
+impl<'a, T: Flash> Flash for FlashPartition<'a, T> {
+    type Error = T::Error;
     fn page_size(&self) -> PowerOf2Usize {
         self.flash.page_size()
     }
@@ -83,30 +78,28 @@ impl<'a, T: Flash<Error = ErrorCode>> Flash for FlashPartition<'a, T> {
         self.size_in_bytes
     }
 
-    fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
+    fn erase_page(&self, start_addr: usize) -> Result<(), Self::Error> {
         let page_size = self.page_size().get();
         if start_addr % page_size != 0 {
-            return Err(FLASH_GENERIC_ERASE_INVALID_ADDR);
+            return Err(FLASH_GENERIC_ERASE_INVALID_ADDR.into());
         }
         self.check_valid_size(start_addr, page_size)?;
 
         self.flash.erase_page(self.start_address + start_addr)
     }
 
-    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), ErrorCode> {
+    fn program(&self, start_addr: usize, data: &[u8]) -> Result<(), Self::Error> {
         self.check_valid_size(start_addr, data.len())?;
         self.flash.program(self.start_address + start_addr, data)
     }
 
-    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), ErrorCode> {
+    fn read(&self, start_addr: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
         self.check_valid_size(start_addr, buf.len())?;
         self.flash.read(self.start_address + start_addr, buf)
     }
 }
 
-impl<'a, T: Flash<Error = ErrorCode> + FlashStreamingRead> FlashStreamingRead
-    for FlashPartition<'a, T>
-{
+impl<'a, T: Flash + FlashStreamingRead> FlashStreamingRead for FlashPartition<'a, T> {
     type Chunk = T::Chunk;
 
     fn streaming_read(
