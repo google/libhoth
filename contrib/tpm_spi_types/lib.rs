@@ -388,7 +388,7 @@ pub enum InterfaceType {
 
 impl InterfaceType {
     pub const fn from_bits(bits: u8) -> Self {
-        match bits & 0b111 {
+        match bits & 0b1111 {
             0b0000 => Self::FifoTpm20,
             0b0001 => Self::Crb,
             0b1111 => Self::FifoTis1_3,
@@ -411,8 +411,26 @@ pub struct FifoInterfaceId {
     #[bits(1)]
     pub cap_locality: bool,
 
-    #[bits(23)]
-    _unimplemented2: u32,
+    #[bits(4)]
+    _reserved: u8,
+
+    #[bits(1)]
+    pub cap_tis: bool,
+
+    #[bits(1)]
+    pub cap_crb: bool,
+
+    #[bits(2)]
+    pub cap_if_res: u8,
+
+    #[bits(2)]
+    pub interface_selector: u8,
+
+    #[bits(1)]
+    pub interface_select_lock: bool,
+
+    #[bits(12)]
+    _reserved2: u16,
 }
 
 #[bitfield(u32)]
