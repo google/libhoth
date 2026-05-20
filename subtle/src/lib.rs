@@ -71,6 +71,27 @@ pub const fn as_mut_bytes<T: zerocopy::IntoBytes + zerocopy::FromBytes>(val: &mu
     unsafe { slice::from_raw_parts_mut(ptr.cast::<u8>(), len) }
 }
 
+/// Reinterprets a mutable reference to a `MaybeUninit<T>` as a mutable slice of
+/// `MaybeUninit<u8>`.
+pub fn maybeuninit_as_mut_bytes<T: zerocopy::IntoBytes + zerocopy::FromBytes>(
+    mu: &mut MaybeUninit<T>,
+) -> &mut [MaybeUninit<u8>] {
+    unsafe {
+        slice::from_raw_parts_mut(
+            mu.as_mut_ptr().cast::<MaybeUninit<u8>>(),
+            mem::size_of::<T>(),
+        )
+    }
+}
+
+/// Reinterprets an immutable reference to a `MaybeUninit<T>` as an immutable slice of
+/// `MaybeUninit<u8>`.
+pub fn maybeuninit_as_bytes<T: zerocopy::IntoBytes + zerocopy::Immutable>(
+    mu: &MaybeUninit<T>,
+) -> &[MaybeUninit<u8>] {
+    unsafe { slice::from_raw_parts(mu.as_ptr().cast::<MaybeUninit<u8>>(), mem::size_of::<T>()) }
+}
+
 #[cfg(test)]
 mod test {
     use core::mem::MaybeUninit;
@@ -86,5 +107,28 @@ mod test {
         assert_eq!(bytes, b"llo");
         bytes[2] = b'O';
         assert_eq!(unsafe { slice_assume_init(&data[..5]) }, b"HellO");
+    }
+
+    #[test]
+    fn test_maybeuninit_as_mut_bytes() {
+        let mut mu = MaybeUninit::<u32>::uninit();
+        let bytes = maybeuninit_as_mut_bytes(&mut mu);
+        assert_eq!(bytes.len(), 4);
+        for (i, b) in bytes.iter_mut().enumerate() {
+            b.write(i as u8);
+        }
+        // SAFETY: All bytes of `mu` have been fully initialized above
+        let val = unsafe { mu.assume_init() };
+        assert_eq!(val, u32::from_ne_bytes([0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn test_maybeuninit_as_bytes() {
+        let mu = MaybeUninit::<u32>::new(u32::from_ne_bytes([10, 20, 30, 40]));
+        let bytes = maybeuninit_as_bytes(&mu);
+        assert_eq!(bytes.len(), 4);
+        // SAFETY: All bytes of `mu` have been fully initialized above
+        let init_bytes: &[u8] = unsafe { slice_assume_init(bytes) };
+        assert_eq!(init_bytes, &[10, 20, 30, 40]);
     }
 }
