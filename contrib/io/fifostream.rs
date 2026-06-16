@@ -132,6 +132,64 @@ impl<T: Copy, const LEN: usize> FifoReader<'_, T, LEN> {
         }
         ReadResult::Read(buf.len())
     }
+
+    /// Calls the provided closure with one or two slices representing at most
+    /// `max_len` bytes of available data in the ring buffer.  Returns
+    /// `SlicesReadResult::Skipped(count)` if the buffer has overflowed, or
+    /// `SlicesReadResult::Read(result)` with the closure's return value.
+    ///
+    /// # Safety
+    /// This method is unsafe because it yields direct, immutable-looking slices
+    /// (`&[T]`) to the interior of a `Cell`-based buffer. The caller must
+    /// ensure that the closure `f` does not mutate the underlying `FifoStream`
+    /// (e.g., by calling `.write()`), which would violate Rust's aliasing rules
+    /// and cause undefined behavior.
+    pub unsafe fn read_zerocopy<R>(
+        &self,
+        max_len: usize,
+        f: impl for<'a> FnOnce(&'a [T], &'a [T]) -> R,
+    ) -> SlicesReadResult<R> {
+        let write_pos = self.stream.write_pos.get();
+        let read_pos = self.read_pos.get();
+        let diff = write_pos.wrapping_sub(read_pos);
+        if diff > LEN {
+            self.read_pos.set(write_pos.wrapping_sub(LEN));
+            return SlicesReadResult::Skipped(diff - LEN);
+        }
+        let bytes_to_read = diff.min(max_len);
+        if bytes_to_read == 0 {
+            return SlicesReadResult::Read(f(&[], &[]));
+        }
+
+        let mask = FifoStream::<T, LEN>::mask();
+        let start_idx = read_pos & mask;
+        let len1 = bytes_to_read.min(LEN - start_idx);
+        let len2 = bytes_to_read - len1;
+
+        let buf_ptr = self.stream.buf.as_ptr() as *const T;
+        // Safety:
+        // 1. T is a Copy type, and the pointers represent valid, fully initialized memory
+        //    in the FifoStream's buffer.
+        // 2. The lifetime of the yielded references is safely constrained to the duration
+        //    of the closure call `f`.
+        // 3. Soundness of these yielded `&[T]` references relies on the caller upholding
+        //    the safety contract of this `unsafe` function: namely, that the closure `f`
+        //    does not perform any reentrant writes to this `FifoStream` (either directly
+        //    or via logging/printing), and that no interrupts (which could write to the
+        //    stream) occur during its execution.
+        let slice1 = unsafe { core::slice::from_raw_parts(buf_ptr.add(start_idx), len1) };
+        let slice2 = unsafe { core::slice::from_raw_parts(buf_ptr, len2) };
+
+        self.read_pos.set(read_pos.wrapping_add(bytes_to_read));
+
+        SlicesReadResult::Read(f(slice1, slice2))
+    }
+}
+
+#[derive(Eq, PartialEq, Debug)]
+pub enum SlicesReadResult<R> {
+    Skipped(usize),
+    Read(R),
 }
 
 #[cfg(test)]
@@ -217,5 +275,116 @@ mod test {
         let reader3 = queue.reader_at(40);
         assert_eq!(reader3.read(&mut buf), ReadResult::Read(3));
         assert_eq!(&buf, b"dog");
+    }
+
+    #[test]
+    fn test_read_zerocopy() {
+        let queue = FifoStream::<u8, 8>::new();
+        let reader = queue.reader();
+
+        // Safety: the closure does not mutate the underlying FifoStream in these tests.
+        unsafe {
+            // 1. Read when empty
+            assert_eq!(
+                reader.read_zerocopy(4, |s1, s2| {
+                    assert!(s1.is_empty());
+                    assert!(s2.is_empty());
+                    42
+                }),
+                SlicesReadResult::Read(42)
+            );
+
+            // 2. Non-wrapped 100% full buffer read
+            queue.write(b"12345678"); // starts at write_pos 0, so it does not wrap
+            assert_eq!(
+                reader.read_zerocopy(8, |s1, s2| {
+                    assert_eq!(s1, b"12345678");
+                    assert!(s2.is_empty());
+                }),
+                SlicesReadResult::Read(())
+            );
+
+            // 3. Non-wrapping read
+            queue.write(b"abc");
+            assert_eq!(
+                reader.read_zerocopy(4, |s1, s2| {
+                    assert_eq!(s1, b"abc");
+                    assert!(s2.is_empty());
+                    "ok"
+                }),
+                SlicesReadResult::Read("ok")
+            );
+
+            // 4. Wrapping read
+            queue.write(b"defgh"); // total written: "abcdefgh"
+            // Consume 2 bytes
+            assert_eq!(
+                reader.read_zerocopy(2, |s1, s2| {
+                    assert_eq!(s1, b"de");
+                    assert!(s2.is_empty());
+                }),
+                SlicesReadResult::Read(())
+            );
+            // Current unread: "fgh" (indices 5, 6, 7)
+            // Write 3 bytes to trigger wrap of active data
+            queue.write(b"ijk"); // indices 8, 9, 10 mapped to 0, 1, 2
+            assert_eq!(
+                reader.read_zerocopy(6, |s1, s2| {
+                    assert_eq!(s1, b"fgh");
+                    assert_eq!(s2, b"ijk");
+                }),
+                SlicesReadResult::Read(())
+            );
+
+            // 5. Wrapped 100% full buffer read
+            // At this point, the queue is empty again, but aligned at 19 (3 mod 8).
+            queue.write(b"ABCDEFGH"); // fills the queue (unread: 8, pos = 19, write_pos = 27)
+            assert_eq!(
+                reader.read_zerocopy(8, |s1, s2| {
+                    assert_eq!(s1, b"ABCDE");
+                    assert_eq!(s2, b"FGH");
+                }),
+                SlicesReadResult::Read(())
+            );
+
+            // 6. Respecting max_len limit during wrapping read
+            queue.write(b"12345");
+            queue.write(b"abc");
+            // Active unread: "12345abc" (length 8: "12345" at 3..8, "abc" at 0..3)
+            // Read with max_len = 6: expect slice1: "12345", slice2: "a"
+            assert_eq!(
+                reader.read_zerocopy(6, |s1, s2| {
+                    assert_eq!(s1, b"12345");
+                    assert_eq!(s2, b"a");
+                }),
+                SlicesReadResult::Read(())
+            );
+            // Remaining active: "bc"
+            assert_eq!(
+                reader.read_zerocopy(2, |s1, s2| {
+                    assert_eq!(s1, b"bc");
+                    assert!(s2.is_empty());
+                }),
+                SlicesReadResult::Read(())
+            );
+
+            // 7. Overflow/Skipped detection
+            queue.write(b"abcdefghij");
+            assert_eq!(
+                reader.read_zerocopy::<()>(4, |_, _| {
+                    panic!("Should not be called during overflow");
+                }),
+                SlicesReadResult::Skipped(2)
+            );
+
+            // 8. Read works successfully after the overflow/skip
+            assert_eq!(
+                reader.read_zerocopy(8, |s1, s2| {
+                    assert_eq!(s1, b"cde");
+                    assert_eq!(s2, b"fghij");
+                }),
+                SlicesReadResult::Read(())
+            );
+        }
     }
 }
