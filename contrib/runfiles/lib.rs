@@ -66,8 +66,6 @@ pub fn read_runfile_bytes(actual_path: PathBuf) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::rlocation;
-    use super::runfile_bytes;
 
     #[test]
     fn test_rlocation() {

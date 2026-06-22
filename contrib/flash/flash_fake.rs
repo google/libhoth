@@ -73,7 +73,7 @@ impl Flash for FlashFake {
         self.page_size
     }
     fn erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
-        if start_addr % self.page_size.get() != 0 {
+        if !start_addr.is_multiple_of(self.page_size.get()) {
             return Err(error::FLASH_GENERIC_ERASE_INVALID_ADDR);
         }
         self.data_mut_slice(start_addr, self.page_size.get())?

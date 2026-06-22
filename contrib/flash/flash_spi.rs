@@ -383,7 +383,7 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> Flash for SpiFlash<S> {
             // Confirm that the page size is indeed 4k, as we are using the erase4k opcode.
             assert!(Self::PAGE_SIZE == 4096);
         }
-        if start_addr % Self::PAGE_SIZE != 0 {
+        if !start_addr.is_multiple_of(Self::PAGE_SIZE) {
             return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED.into());
         }
         self.check_valid_size(start_addr, Self::PAGE_SIZE)?;
@@ -394,16 +394,16 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> Flash for SpiFlash<S> {
         const {
             assert!(Self::PAGE_SIZE == 4096);
         }
-        if addr % Self::PAGE_SIZE != 0 {
+        if !addr.is_multiple_of(Self::PAGE_SIZE) {
             return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED.into());
         }
-        if len % Self::PAGE_SIZE != 0 {
+        if !len.is_multiple_of(Self::PAGE_SIZE) {
             return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED.into());
         }
         self.check_valid_size(addr, len)?;
         while len > 0 {
             const KIB_64: usize = 64 * 1024;
-            let can_erase_block = (addr % KIB_64 == 0) && (len >= KIB_64);
+            let can_erase_block = addr.is_multiple_of(KIB_64) && (len >= KIB_64);
             let (cmd, erased) = if can_erase_block {
                 (&self.config.erase64k, KIB_64)
             } else {

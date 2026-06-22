@@ -50,7 +50,7 @@ impl<'a, T: Flash> FlashPartition<'a, T> {
         };
         let page_size = flash.page_size().get();
 
-        if start_address % page_size != 0 {
+        if !start_address.is_multiple_of(page_size) {
             return Err(FLASH_GENERIC_ERASE_INVALID_ADDR.into());
         }
 
@@ -80,7 +80,7 @@ impl<'a, T: Flash> Flash for FlashPartition<'a, T> {
 
     fn erase_page(&self, start_addr: usize) -> Result<(), Self::Error> {
         let page_size = self.page_size().get();
-        if start_addr % page_size != 0 {
+        if !start_addr.is_multiple_of(page_size) {
             return Err(FLASH_GENERIC_ERASE_INVALID_ADDR.into());
         }
         self.check_valid_size(start_addr, page_size)?;

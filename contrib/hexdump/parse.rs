@@ -165,7 +165,7 @@ fn parse_line(line: &[u8], result: &mut Vec<u8>) -> Result<LineResult, ErrorKind
 
 /// Parses `N`` hex chars into a number.
 fn parse_hex_fixed<const N: usize>(s: [u8; N]) -> Result<usize, ErrorKind> {
-    assert!(N % 2 == 0);
+    assert!(N.is_multiple_of(2));
     assert!(N / 2 <= size_of::<usize>());
 
     let mut result = 0_usize;

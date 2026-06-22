@@ -199,15 +199,11 @@ impl SimpleEp0 {
         descriptor_source: &'a impl DescriptorSource,
     ) -> UsbAction<'a> {
         match ev {
-            UsbEvent::SetupPacket { endpoint, pkt } => {
-                if endpoint == 0 {
-                    return self.handle_setup(pkt, descriptor_source);
-                }
+            UsbEvent::SetupPacket { endpoint: 0, pkt } => {
+                return self.handle_setup(pkt, descriptor_source);
             }
-            UsbEvent::PacketSent { endpoint } => {
-                if endpoint == 0 {
-                    return self.handle_packet_sent();
-                }
+            UsbEvent::PacketSent { endpoint: 0 } => {
+                return self.handle_packet_sent();
             }
             UsbEvent::UsbReset => {
                 self.configuration = 0;

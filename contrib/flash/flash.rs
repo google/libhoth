@@ -38,10 +38,10 @@ pub trait Flash {
     fn erase(&self, start_addr: usize, len: usize) -> Result<(), Self::Error> {
         self.check_valid_size(start_addr, len)?;
         let page_size = self.page_size().get();
-        if start_addr % page_size != 0 {
+        if !start_addr.is_multiple_of(page_size) {
             return Err(FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED.into());
         }
-        if len % page_size != 0 {
+        if !len.is_multiple_of(page_size) {
             return Err(FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED.into());
         }
         for page in (start_addr..start_addr + len).step_by(page_size) {
@@ -253,14 +253,14 @@ mod test {
             let data = self.data.borrow();
             assert!(start_addr.checked_add(buf.len()).unwrap() <= data.len());
             assert!(buf.len() <= Self::MAX_READ_SIZE);
-            assert!(start_addr % Self::READ_ALIGNMENT == 0);
+            assert!(start_addr.is_multiple_of(Self::READ_ALIGNMENT));
             buf.copy_from_slice(&data[start_addr..][..buf.len()]);
             Ok(())
         }
         fn start_erase_page(&self, start_addr: usize) -> Result<(), ErrorCode> {
             let mut data = self.data.borrow_mut();
             assert!(start_addr.checked_add(Self::PAGE_SIZE).unwrap() <= data.len());
-            assert!(start_addr % Self::PAGE_SIZE == 0);
+            assert!(start_addr.is_multiple_of(Self::PAGE_SIZE));
             data[start_addr..][..Self::PAGE_SIZE].fill(0xff);
             Ok(())
         }
