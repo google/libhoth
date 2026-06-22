@@ -20,5 +20,6 @@ rust_library(
         "gpio.rs",
     ],
     crate_name = "mutask_gpio",
+    edition = "2024",
     visibility = ["//visibility:public"],
 )

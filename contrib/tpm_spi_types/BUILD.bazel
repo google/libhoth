@@ -30,4 +30,5 @@ rust_library(
 rust_test(
     name = "tpm_spi_types_test",
     crate = ":tpm_spi_types",
+    edition = "2024",
 )
