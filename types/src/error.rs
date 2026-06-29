@@ -173,6 +173,8 @@ pub const USER_FAULT_SERVICE_SEND_NOT_FOUND: ErrorCode = ErrorCode::new_const(0x
 pub const USER_FAULT_SERVICE_SEND_OP_TOO_LARGE: ErrorCode = ErrorCode::new_const(0x78b6_000e);
 pub const USER_FAULT_INVALID_SOURCE_BUF: ErrorCode = ErrorCode::new_const(0x78b6_000f);
 pub const USER_FAULT_INVALID_DESTINATION_BUF: ErrorCode = ErrorCode::new_const(0x78b6_0010);
+pub const USER_FAULT_NOTIFY_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_0011);
+pub const USER_FAULT_NOTIFY_INVALID_BIT: ErrorCode = ErrorCode::new_const(0x78b6_0012);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
@@ -183,6 +185,7 @@ pub const USER_ERR_IPC_TARGET_EXITED: ErrorCode = ErrorCode::new_const(0x78b7_00
 pub const USER_ERR_ECALL_SEND_RECEIVER_NOT_SCHEDULED: ErrorCode = ErrorCode::new_const(0x78b7_0007);
 pub const USER_ERR_ECALL_SEND_RECEIVER_BUFFER_OVERFLOW: ErrorCode =
     ErrorCode::new_const(0x78b7_0008);
+pub const USER_ERR_INVALID_ARGUMENT: ErrorCode = ErrorCode::new_const(0x78b7_0009);
 
 pub const KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::new_const(0x78b8_0000);
 pub const KERN_FAULT_RECV_VM_INDEX_OUT_OF_BOUND: ErrorCode = ErrorCode::new_const(0x78b8_0001);
