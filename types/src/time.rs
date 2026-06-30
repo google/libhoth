@@ -92,6 +92,13 @@ impl<const FREQ: u32> Instant<FREQ> {
     pub fn high_bits(self) -> u32 {
         (self.0 >> 32) as u32
     }
+
+    pub fn to_micros_checked(self) -> Option<u64> {
+        let tmp = (Into::<u128>::into(self.0))
+            .checked_mul(1_000_000)
+            .expect("Multiplying 2 u64s as u128s should never cause overflow");
+        div128(tmp, FREQ.into(), Rounding::Floor)?.try_into().ok()
+    }
 }
 impl<const FREQ: u32> uDisplay for Instant<FREQ> {
     fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
@@ -1155,4 +1162,14 @@ mod test {
         assert_eq!(div64(u64::MAX, 1, Rounding::Ceil), Some(u64::MAX));
         assert_eq!(div64(1, u64::MAX, Rounding::Ceil), Some(1));
      }
+
+    #[test]
+    fn test_instant_to_micros() {
+        assert_eq!(Instant::<1_000>(10).to_micros_checked(), Some(10_000));
+
+        // Computes lower bound on time
+        assert_eq!(Instant::<2_000_000>(1001).to_micros_checked(), Some(500));
+
+        assert_eq!(Instant::<500_000>(u64::MAX).to_micros_checked(), None);
+    }
 }
