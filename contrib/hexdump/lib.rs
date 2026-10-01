@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+mod diff;
 mod fmt;
 mod parse;
 
+pub use diff::HexDiff;
+pub use diff::assert_eq;
 pub use fmt::HexDump;
 pub use fmt::format;
 pub use parse::parse;

@@ -31,31 +31,37 @@ impl core::fmt::Display for HexDump<'_> {
         }
         for (index, chunk) in self.0.chunks(16).enumerate() {
             let offset = index * 16;
-            write!(f, "{offset:08x}  ")?;
-            for i in 0..8 {
-                if let Some(byte) = chunk.get(i) {
-                    write!(f, "{byte:02x} ")?;
-                } else {
-                    f.write_str("   ")?;
-                }
-            }
-            f.write_str(" ")?;
-            for i in 8..16 {
-                if let Some(byte) = chunk.get(i) {
-                    write!(f, "{byte:02x} ")?;
-                } else {
-                    f.write_str("   ")?;
-                }
-            }
-            f.write_str(" |")?;
-            for byte in chunk {
-                // TODO: This is pretty inefficient; fix once core::ascii::AsciiChar is stable...
-                f.write_char(ascii(*byte) as char)?;
-            }
-            f.write_str("|\n")?;
+            write_row(f, offset, chunk)?;
         }
         writeln!(f, "{:08x}", self.0.len())
     }
+}
+
+/// Writes a single line of a `hexdump -C` style hexdump, holding the (up to 16)
+/// bytes in `chunk` which start at `offset`.
+pub(crate) fn write_row(f: &mut impl Write, offset: usize, chunk: &[u8]) -> std::fmt::Result {
+    write!(f, "{offset:08x}  ")?;
+    for i in 0..8 {
+        if let Some(byte) = chunk.get(i) {
+            write!(f, "{byte:02x} ")?;
+        } else {
+            f.write_str("   ")?;
+        }
+    }
+    f.write_str(" ")?;
+    for i in 8..16 {
+        if let Some(byte) = chunk.get(i) {
+            write!(f, "{byte:02x} ")?;
+        } else {
+            f.write_str("   ")?;
+        }
+    }
+    f.write_str(" |")?;
+    for byte in chunk {
+        // TODO: This is pretty inefficient; fix once core::ascii::AsciiChar is stable...
+        f.write_char(ascii(*byte) as char)?;
+    }
+    f.write_str("|\n")
 }
 
 pub fn format(bytes: &[u8]) -> String {
