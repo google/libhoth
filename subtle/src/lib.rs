@@ -84,6 +84,26 @@ pub fn maybeuninit_as_mut_bytes<T: zerocopy::IntoBytes + zerocopy::FromBytes>(
     }
 }
 
+/// Like [`maybeuninit_as_mut_bytes`], but for types that are only
+/// `TryFromBytes`.
+///
+/// Writing bytes through the returned slice is always sound, but unlike the
+/// `FromBytes` variant, a fully-written `mu` is NOT necessarily a valid `T`.
+/// Callers must validate the written bytes (e.g. with `T::try_ref_from_bytes`)
+/// before calling `assume_init()` on `mu`.
+pub fn maybeuninit_as_mut_bytes_unvalidated<T: zerocopy::TryFromBytes>(
+    mu: &mut MaybeUninit<T>,
+) -> &mut [MaybeUninit<u8>] {
+    // SAFETY: `MaybeUninit<T>` has no validity invariant, so any byte
+    // pattern (including uninit bytes) may be written through this view.
+    unsafe {
+        slice::from_raw_parts_mut(
+            mu.as_mut_ptr().cast::<MaybeUninit<u8>>(),
+            mem::size_of::<T>(),
+        )
+    }
+}
+
 /// Reinterprets an immutable reference to a `MaybeUninit<T>` as an immutable slice of
 /// `MaybeUninit<u8>`.
 pub fn maybeuninit_as_bytes<T: zerocopy::IntoBytes + zerocopy::Immutable>(
@@ -120,6 +140,29 @@ mod test {
         // SAFETY: All bytes of `mu` have been fully initialized above
         let val = unsafe { mu.assume_init() };
         assert_eq!(val, u32::from_ne_bytes([0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn test_maybeuninit_as_mut_bytes_unvalidated() {
+        use zerocopy::TryFromBytes;
+
+        let mut mu = MaybeUninit::<bool>::uninit();
+        for (byte, expected) in [(0u8, Some(false)), (1, Some(true)), (2, None)] {
+            let bytes = maybeuninit_as_mut_bytes_unvalidated(&mut mu);
+            assert_eq!(bytes.len(), 1);
+            bytes[0].write(byte);
+            // SAFETY: All bytes of the slice have been initialized above.
+            let init: &[u8] = unsafe { slice_assume_init(bytes) };
+            assert_eq!(
+                bool::try_read_from_bytes(init).ok(),
+                expected,
+                "byte {byte}"
+            );
+            if let Some(expected) = expected {
+                // SAFETY: The bytes of `mu` were validated as a `bool` above.
+                assert_eq!(unsafe { mu.assume_init() }, expected, "byte {byte}");
+            }
+        }
     }
 
     #[test]

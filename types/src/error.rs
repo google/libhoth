@@ -268,6 +268,9 @@ pub const IPC_RESPONSE_TOO_LARGE: ErrorCode = ErrorCode::new_const(0xae1e_0001);
 pub const IPC_UNKNOWN_OP: ErrorCode = ErrorCode::new_const(0xae1e_0002);
 pub const IPC_RESPONSE_BAD_LEN: ErrorCode = ErrorCode::new_const(0xae1e_0003);
 pub const IPC_BAD_REQ: ErrorCode = ErrorCode::new_const(0xae1e_0004);
+/// The response had the expected length, but its bytes are not a valid
+/// instance of the expected response type.
+pub const IPC_BAD_RESP: ErrorCode = ErrorCode::new_const(0xae1e_0005);
 
 pub const USB_TRANSFER: ErrorPrefix = ErrorPrefix::new_const(0x5a12);
 pub const USB_TRANSFER_BUFFER_OVERFLOW: ErrorCode = USB_TRANSFER.sub_error(1);
