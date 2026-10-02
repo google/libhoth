@@ -275,6 +275,39 @@ pub const IPC_BAD_RESP: ErrorCode = ErrorCode::new_const(0xae1e_0005);
 pub const USB_TRANSFER: ErrorPrefix = ErrorPrefix::new_const(0x5a12);
 pub const USB_TRANSFER_BUFFER_OVERFLOW: ErrorCode = USB_TRANSFER.sub_error(1);
 
+pub const KVS_ERROR_PREFIX: ErrorPrefix = ErrorPrefix::new_const(0x567a);
+pub const KVS_BUFFER_TOO_SMALL: ErrorCode = KVS_ERROR_PREFIX.sub_error(1);
+pub const KVS_KEY_TOO_LONG: ErrorCode = KVS_ERROR_PREFIX.sub_error(2);
+pub const KVS_VALUE_TOO_LONG: ErrorCode = KVS_ERROR_PREFIX.sub_error(3);
+pub const KVS_FLASH_ALREADY_INIT: ErrorCode = KVS_ERROR_PREFIX.sub_error(4);
+pub const KVS_CONFIG_MISMATCH: ErrorCode = KVS_ERROR_PREFIX.sub_error(5);
+pub const KVS_FLASH_NON_INIT: ErrorCode = KVS_ERROR_PREFIX.sub_error(6);
+pub const KVS_ALREADY_INIT: ErrorCode = KVS_ERROR_PREFIX.sub_error(7);
+pub const KVS_NON_INIT: ErrorCode = KVS_ERROR_PREFIX.sub_error(8);
+pub const KVS_MEM_BUF_TOO_SMALL: ErrorCode = KVS_ERROR_PREFIX.sub_error(9);
+pub const KVS_MEM_BUF_BAD_ALIGNMENT: ErrorCode = KVS_ERROR_PREFIX.sub_error(10);
+pub const KVS_INVALID_KEY_LENGTH: ErrorCode = KVS_ERROR_PREFIX.sub_error(11);
+pub const KVS_TASK_ASSERT: ErrorCode = KVS_ERROR_PREFIX.sub_error(12);
+
+pub const PIGWEED_STATUS_PREFIX: ErrorPrefix = ErrorPrefix::new_const(0x5057);
+pub const PIGWEED_STATUS_OK: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(0);
+pub const PIGWEED_STATUS_CANCELLED: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(1);
+pub const PIGWEED_STATUS_UNKNOWN: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(2);
+pub const PIGWEED_STATUS_INVALID_ARGUMENT: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(3);
+pub const PIGWEED_STATUS_DEADLINE_EXCEEDED: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(4);
+pub const PIGWEED_STATUS_NOT_FOUND: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(5);
+pub const PIGWEED_STATUS_ALREADY_EXISTS: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(6);
+pub const PIGWEED_STATUS_PERMISSION_DENIED: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(7);
+pub const PIGWEED_STATUS_RESOURCE_EXHAUSTED: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(8);
+pub const PIGWEED_STATUS_FAILED_PRECONDITION: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(9);
+pub const PIGWEED_STATUS_ABORTED: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(10);
+pub const PIGWEED_STATUS_OUT_OF_RANGE: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(11);
+pub const PIGWEED_STATUS_UNIMPLEMENTED: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(12);
+pub const PIGWEED_STATUS_INTERNAL: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(13);
+pub const PIGWEED_STATUS_UNAVAILABLE: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(14);
+pub const PIGWEED_STATUS_DATA_LOSS: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(15);
+pub const PIGWEED_STATUS_UNAUTHENTICATED: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(16);
+
 #[cfg(test)]
 mod test {
     use super::*;
