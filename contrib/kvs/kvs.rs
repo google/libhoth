@@ -49,16 +49,65 @@ impl<'a> Deref for KvsKey<'a> {
     }
 }
 
+/// Maximum size in bytes of a KVS data object.
+pub const MAX_OBJECT_BYTES: usize = 1024;
+
 /// Common trait for Key-Value Store backends.
 pub trait Kvs {
     /// Reads the value associated with `key` into `value_buffer`, returning the populated slice.
     fn read<'b>(&mut self, key: KvsKey, value_buffer: &'b mut [u8]) -> Result<&'b [u8], ErrorCode>;
 
-    /// Writes `value` under `key`, creating or updating the entry.
+    /// Reads a chunk of the value associated with `key` starting at `offset` into `value_buffer`.
+    /// Returns the populated slice of `value_buffer` (which may be shorter than `value_buffer.len()`
+    /// if the end of the stored value is reached).
+    fn read_chunk<'b>(
+        &mut self,
+        key: KvsKey,
+        offset: usize,
+        value_buffer: &'b mut [u8],
+    ) -> Result<&'b [u8], ErrorCode>;
+
+    /// Writes `value` (up to `MAX_OBJECT_BYTES`) under `key`, creating or updating the entire entry.
     fn write(&mut self, key: KvsKey, value: &[u8]) -> Result<(), ErrorCode>;
 
-    /// Deletes the entry associated with `key`.
+    /// Updates a slice of the object associated with `key` starting at `offset` with `value`
+    /// via a read-modify-write operation.
+    ///
+    /// The write may extend the object (or create it if it does not exist) up to
+    /// `MAX_OBJECT_BYTES`. Any gap between the previous end of the object and `offset` is filled
+    /// with `0xFF`. Returns `KVS_OFFSET_OUT_OF_BOUNDS` if `offset + value.len()` exceeds
+    /// `MAX_OBJECT_BYTES`.
+    fn write_chunk(&mut self, key: KvsKey, offset: usize, value: &[u8]) -> Result<(), ErrorCode>;
+
+    /// Deletes the entry for `key`.
     fn delete(&mut self, key: KvsKey) -> Result<(), ErrorCode>;
+}
+
+impl<T: Kvs + ?Sized> Kvs for &mut T {
+    fn read<'b>(&mut self, key: KvsKey, value_buffer: &'b mut [u8]) -> Result<&'b [u8], ErrorCode> {
+        (**self).read(key, value_buffer)
+    }
+
+    fn read_chunk<'b>(
+        &mut self,
+        key: KvsKey,
+        offset: usize,
+        value_buffer: &'b mut [u8],
+    ) -> Result<&'b [u8], ErrorCode> {
+        (**self).read_chunk(key, offset, value_buffer)
+    }
+
+    fn write(&mut self, key: KvsKey, value: &[u8]) -> Result<(), ErrorCode> {
+        (**self).write(key, value)
+    }
+
+    fn write_chunk(&mut self, key: KvsKey, offset: usize, value: &[u8]) -> Result<(), ErrorCode> {
+        (**self).write_chunk(key, offset, value)
+    }
+
+    fn delete(&mut self, key: KvsKey) -> Result<(), ErrorCode> {
+        (**self).delete(key)
+    }
 }
 
 #[cfg(test)]
