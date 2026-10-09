@@ -45,3 +45,16 @@ rust_library(
         "@mutask//userlib",
     ],
 )
+
+rust_test(
+    name = "kvs_ipc_test",
+    srcs = ["ipc.rs"],
+    edition = "2024",
+    proc_macro_deps = ["//third_party:zerocopy_derive"],
+    deps = [
+        ":kvs",
+        "//testlib:userlib_mock",
+        "//third_party:zerocopy",
+        "@mutask//types",
+    ],
+)

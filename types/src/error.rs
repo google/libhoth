@@ -289,6 +289,7 @@ pub const KVS_MEM_BUF_BAD_ALIGNMENT: ErrorCode = KVS_ERROR_PREFIX.sub_error(10);
 pub const KVS_INVALID_KEY_LENGTH: ErrorCode = KVS_ERROR_PREFIX.sub_error(11);
 pub const KVS_TASK_ASSERT: ErrorCode = KVS_ERROR_PREFIX.sub_error(12);
 pub const KVS_OFFSET_OUT_OF_BOUNDS: ErrorCode = KVS_ERROR_PREFIX.sub_error(13);
+pub const KVS_KEY_NOT_ALLOWED: ErrorCode = KVS_ERROR_PREFIX.sub_error(14);
 
 pub const PIGWEED_STATUS_PREFIX: ErrorPrefix = ErrorPrefix::new_const(0x5057);
 pub const PIGWEED_STATUS_OK: ErrorCode = PIGWEED_STATUS_PREFIX.sub_error(0);
