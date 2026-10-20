@@ -115,6 +115,10 @@ impl<F: ?Sized + Flash> Flash for &F {
     fn erase_page(&self, start_addr: usize) -> Result<(), Self::Error> {
         (**self).erase_page(start_addr)
     }
+    #[inline(always)]
+    fn erase(&self, start_addr: usize, len: usize) -> Result<(), Self::Error> {
+        (**self).erase(start_addr, len)
+    }
 }
 
 /// A trait that can be used to constrain the page-size of the flash. If you
