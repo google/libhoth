@@ -97,6 +97,11 @@ impl<'a, T: Flash> Flash for FlashPartition<'a, T> {
         self.check_valid_size(start_addr, buf.len())?;
         self.flash.read(self.start_address + start_addr, buf)
     }
+
+    fn erase(&self, start_addr: usize, len: usize) -> Result<(), Self::Error> {
+        self.check_valid_size(start_addr, len)?;
+        self.flash.erase(self.start_address + start_addr, len)
+    }
 }
 
 impl<'a, T: Flash + FlashStreamingRead> FlashStreamingRead for FlashPartition<'a, T> {
