@@ -50,6 +50,7 @@ const MIB: usize = 1024 * KIB;
 const MAX_PREFIX_LEN: usize = 6;
 const MAX_3B_SIZE: usize = 16 * MIB;
 
+#[derive(Clone)]
 pub struct SfCmd {
     pub opcode: u8,
     pub width: SpiTxnWidth,
@@ -119,6 +120,7 @@ impl SfCmd {
     };
 }
 
+#[derive(Clone)]
 pub struct SpiFlashConfig {
     pub read: SfCmd,
     pub program: SfCmd,
@@ -284,6 +286,12 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SpiFlash<S> {
         self.spi.transfer_req_resp(&[OP_WRITE_EN], &mut [])?;
         self.spi.transfer_req_resp(&[OP_WR_EAR, bank], &mut [])?;
         Ok(())
+    }
+
+    pub fn read_ear(&self) -> Result<u8, E> {
+        let mut buf = [0_u8; 1];
+        self.spi.transfer_req_resp(&[OP_RD_EAR], &mut buf)?;
+        Ok(buf[0])
     }
 
     /// Erase the entire chip.
@@ -497,6 +505,7 @@ const OP_STATUS: u8 = 0x05;
 const OP_WRITE_EN: u8 = 0x06;
 const OP_WR_STATUS: u8 = 0x01;
 const OP_WR_EAR: u8 = 0xC5;
+const OP_RD_EAR: u8 = 0xC8;
 const OP_READ: u8 = 0x03;
 const OP_QREAD: u8 = 0x6B;
 const OP_READ4B: u8 = 0x13;
