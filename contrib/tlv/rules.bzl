@@ -242,7 +242,7 @@ def tlv_proto_descriptor(name, proto, visibility = None, **kwargs):
     The generated crate exports:
       * `pub const BYTES: &[u8]` — raw serialized `FileDescriptorSet` bytes.
       * `pub fn descriptor_set() -> &'static descriptor_rust_proto::FileDescriptorSet` —
-        lazily parsed and cached descriptor set for use with `mutask_tlv_proto_conv`.
+        lazily parsed and cached descriptor set for use with `openprot_tlv_proto_conv`.
 
     Args:
         name: The name of the generated `rust_library` target and crate.
