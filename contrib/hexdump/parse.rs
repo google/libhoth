@@ -169,8 +169,7 @@ fn parse_hex_fixed<const N: usize>(s: [u8; N]) -> Result<usize, ErrorKind> {
     assert!(N / 2 <= size_of::<usize>());
 
     let mut result = 0_usize;
-    for chunk in s.chunks_exact(2) {
-        let chunk: [u8; 2] = chunk.try_into().unwrap();
+    for chunk in s.as_chunks::<2>().0 {
         result <<= 8;
         result |= (parse_nibble(chunk[0])? << 4) | parse_nibble(chunk[1])?
     }

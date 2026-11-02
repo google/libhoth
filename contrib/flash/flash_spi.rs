@@ -813,10 +813,7 @@ mod test {
         // 32 MiB flash
         preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
 
-        let reply: Vec<u8> = std::iter::repeat([b'B', b'E', b'E', b'F'])
-            .flatten()
-            .take(200)
-            .collect();
+        let reply: Vec<u8> = std::iter::repeat(*b"BEEF").flatten().take(200).collect();
 
         fake_spi.preprogram_data_response(
             (&[OP_READ4B, 0x00, 0x12, 0x34, 0x56]).into(),
@@ -1017,10 +1014,7 @@ mod test {
         // 32 MiB flash
         preprogram_sfdp(&mut fake_spi, gen_sfdp(32 * MIB));
 
-        let reply: Vec<u8> = std::iter::repeat([b'B', b'E', b'E', b'F'])
-            .flatten()
-            .take(200)
-            .collect();
+        let reply: Vec<u8> = std::iter::repeat(*b"BEEF").flatten().take(200).collect();
 
         fake_spi.preprogram_data_response(
             (&[OP_QREAD4B, 0x00, 0x12, 0x34, 0x56, 0x00]).into(),
