@@ -238,7 +238,7 @@ message SlhDsaSignature {
 
 message MlDsa44Signature {
   option (openprot.tlv.tlv_fourcc) = "ML44";
-  // ML-DSA-44 key signature.
+  // Pure ML-DSA-44 signature (empty context).
   bytes mldsa = 1 [
     (openprot.tlv.offset) = 0,
     (openprot.tlv.type) = "[u8; 2420]"
@@ -276,7 +276,7 @@ message HybridP256MlDsa44Signature {
     (openprot.tlv.offset) = 32,
     (openprot.tlv.type) = "[u32; 8]"
   ];
-  // ML-DSA-44 signature.
+  // Pure ML-DSA-44 signature (empty context).
   bytes mldsa = 3 [
     (openprot.tlv.offset) = 64,
     (openprot.tlv.type) = "[u8; 2420]"
