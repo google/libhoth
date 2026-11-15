@@ -175,6 +175,7 @@ pub const USER_FAULT_INVALID_SOURCE_BUF: ErrorCode = ErrorCode::new_const(0x78b6
 pub const USER_FAULT_INVALID_DESTINATION_BUF: ErrorCode = ErrorCode::new_const(0x78b6_0010);
 pub const USER_FAULT_NOTIFY_PERMISSION_DENIED: ErrorCode = ErrorCode::new_const(0x78b6_0011);
 pub const USER_FAULT_NOTIFY_INVALID_BIT: ErrorCode = ErrorCode::new_const(0x78b6_0012);
+pub const USER_FAULT_OVERLAPPING_SRC_DEST_BUF: ErrorCode = ErrorCode::new_const(0x78b6_0013);
 
 pub const USER_ERR_TARGET_FAULTED: ErrorCode = ErrorCode::new_const(0x78b7_0001);
 pub const USER_ERR_BAD_REPLY_LENGTH: ErrorCode = ErrorCode::new_const(0x78b7_0002);
