@@ -14,6 +14,12 @@
 
 #![no_std]
 
+// For additional assurance, test under Miri with:
+// ```
+// rustup toolchain install nightly --component miri
+// cargo +nightly miri test
+// ```
+
 use core::mem;
 use core::mem::MaybeUninit;
 use core::slice;

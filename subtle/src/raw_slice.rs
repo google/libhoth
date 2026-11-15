@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// For additional assurance, test under Miri with:
+// ```
+// rustup toolchain install nightly --component miri
+// cargo +nightly miri test
+// ```
+
 use core::cmp::min;
 use core::cmp::{self};
 use core::mem::MaybeUninit;
@@ -30,8 +36,8 @@ use core::ptr::copy_nonoverlapping;
 pub unsafe fn copy_nonoverlapping_truncated(dest: *mut [MaybeUninit<u8>], src: *const [u8]) {
     unsafe {
         copy_nonoverlapping(
-            src as *const u8,
-            dest as *mut u8,
+            src.cast::<u8>(),
+            dest.cast::<u8>(),
             cmp::min(src.len(), dest.len()),
         );
     }
@@ -66,24 +72,24 @@ pub unsafe fn copy_nonoverlapping_truncated_vectored_src(
     }
     unsafe {
         let mut truncated = Truncated::No;
-        let mut dest = dest_buf as *mut u8;
+        let mut dest: *mut u8 = dest_buf.cast();
         let dest_end = dest.add(dest_buf.len());
         for &src_chunk in &*src {
             let dest_remaining = dest_end.offset_from_unsigned(dest);
             let chunk_len = min(dest_remaining, src_chunk.len());
-            copy_nonoverlapping(src_chunk as *const u8, dest, chunk_len);
+            copy_nonoverlapping(src_chunk.cast::<u8>(), dest, chunk_len);
             dest = dest.add(chunk_len);
             if chunk_len != src_chunk.len() {
                 truncated = Truncated::Yes;
                 break;
             }
         }
-        (dest.offset_from_unsigned(dest_buf as *mut u8), truncated)
+        (dest.offset_from_unsigned(dest_buf.cast::<u8>()), truncated)
     }
 }
 
 pub fn addr_range<T>(slice: *const [T]) -> Option<Range<usize>> {
-    let start = slice as *const T as usize;
+    let start = slice.addr();
     let len = slice.len();
     let byte_len = len.checked_mul(core::mem::size_of::<T>())?;
     let end = start.checked_add(byte_len)?;
@@ -95,9 +101,7 @@ mod test {
     use super::*;
     use crate::slice_assume_init;
     use core::ptr::slice_from_raw_parts;
-
-    // To test for undefined behavior, run these tests under MIRI
-    // with `cargo +nightly miri test`
+    use core::ptr::without_provenance;
 
     #[test]
     fn test_copy_prefix_overlapping() {
@@ -240,55 +244,69 @@ mod test {
         }
     }
 
-    #[allow(clippy::zero_ptr)]
     #[test]
     fn test_addr_range() {
         assert_eq!(
-            addr_range(slice_from_raw_parts(0x2000 as *const u8, 0)),
+            addr_range(slice_from_raw_parts(without_provenance::<u8>(0x2000), 0)),
             Some(0x2000..0x2000),
         );
 
         assert_eq!(
-            addr_range(slice_from_raw_parts(0x3000 as *const u8, 5)),
+            addr_range(slice_from_raw_parts(without_provenance::<u8>(0x3000), 5)),
             Some(0x3000..0x3005),
         );
 
         assert_eq!(
-            addr_range(slice_from_raw_parts(0x4000 as *const u32, 3)),
+            addr_range(slice_from_raw_parts(without_provenance::<u32>(0x4000), 3)),
             Some(0x4000..0x400c),
         );
 
         assert_eq!(
-            addr_range(slice_from_raw_parts(usize::MAX as *const u8, 1)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u8>(usize::MAX),
+                1
+            )),
             None,
         );
 
         assert_eq!(
-            addr_range(slice_from_raw_parts(usize::MAX as *const u8, usize::MAX)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u8>(usize::MAX),
+                usize::MAX
+            )),
             None,
         );
 
         assert_eq!(
-            addr_range(slice_from_raw_parts(0x5000 as *const u32, usize::MAX)),
-            None,
-        );
-
-        #[cfg(target_pointer_width = "64")]
-        assert_eq!(
-            addr_range(slice_from_raw_parts(0 as *const u32, 0x3fff_ffff_ffff_ffff)),
-            Some(0..0xffff_ffff_ffff_fffc),
-        );
-
-        #[cfg(target_pointer_width = "64")]
-        assert_eq!(
-            addr_range(slice_from_raw_parts(0 as *const u32, 0x4000_0000_0000_0000)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0x5000),
+                usize::MAX
+            )),
             None,
         );
 
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
             addr_range(slice_from_raw_parts(
-                0x8000_0000_0000_0000 as *const u32,
+                without_provenance::<u32>(0),
+                0x3fff_ffff_ffff_ffff
+            )),
+            Some(0..0xffff_ffff_ffff_fffc),
+        );
+
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0),
+                0x4000_0000_0000_0000
+            )),
+            None,
+        );
+
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0x8000_0000_0000_0000),
                 0x1fff_ffff_ffff_ffff
             )),
             Some(0x8000_0000_0000_0000..0xffff_ffff_ffff_fffc),
@@ -297,7 +315,7 @@ mod test {
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
             addr_range(slice_from_raw_parts(
-                0x8000_0000_0000_0000 as *const u32,
+                without_provenance::<u32>(0x8000_0000_0000_0000),
                 0x2000_0000_0000_0000
             )),
             None,
@@ -305,85 +323,127 @@ mod test {
 
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0xffff_ffff_ffff_fffc as *const u32, 0)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0xffff_ffff_ffff_fffc),
+                0
+            )),
             Some(0xffff_ffff_ffff_fffc..0xffff_ffff_ffff_fffc),
         );
 
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0xffff_ffff_ffff_ffff as *const u32, 0)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0xffff_ffff_ffff_ffff),
+                0
+            )),
             Some(0xffff_ffff_ffff_ffff..0xffff_ffff_ffff_ffff),
         );
 
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0xffff_ffff_ffff_fffc as *const u32, 1)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0xffff_ffff_ffff_fffc),
+                1
+            )),
             None
         );
 
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
-            addr_range(slice_from_raw_parts((usize::MAX - 3) as *const u32, 1)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(usize::MAX - 3),
+                1
+            )),
             None,
         );
 
         #[cfg(target_pointer_width = "64")]
         assert_eq!(
-            addr_range(slice_from_raw_parts((usize::MAX - 1) as *const u8, 1)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u8>(usize::MAX - 1),
+                1
+            )),
             Some(0xffff_ffff_ffff_fffe..0xffff_ffff_ffff_ffff),
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0 as *const u32, 0x3fff_ffff)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0),
+                0x3fff_ffff
+            )),
             Some(0..0xffff_fffc),
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0 as *const u32, 0x4000_0000)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0),
+                0x4000_0000
+            )),
             None,
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0x8000_0000 as *const u32, 0x1fff_ffff)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0x8000_0000),
+                0x1fff_ffff
+            )),
             Some(0x8000_0000..0xffff_fffc),
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0x8000_0000 as *const u32, 0x2000_0000)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0x8000_0000),
+                0x2000_0000
+            )),
             None,
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0xffff_fffc as *const u32, 0)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0xffff_fffc),
+                0
+            )),
             Some(0xffff_fffc..0xffff_fffc),
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0xffff_ffff as *const u32, 0)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0xffff_ffff),
+                0
+            )),
             Some(0xffff_ffff..0xffff_ffff),
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts(0xffff_fffc as *const u32, 1)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(0xffff_fffc),
+                1
+            )),
             None,
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts((usize::MAX - 3) as *const u32, 1)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u32>(usize::MAX - 3),
+                1
+            )),
             None,
         );
 
         #[cfg(target_pointer_width = "32")]
         assert_eq!(
-            addr_range(slice_from_raw_parts((usize::MAX - 1) as *const u8, 1)),
+            addr_range(slice_from_raw_parts(
+                without_provenance::<u8>(usize::MAX - 1),
+                1
+            )),
             Some(0xffff_fffe..0xffff_ffff),
         );
     }
