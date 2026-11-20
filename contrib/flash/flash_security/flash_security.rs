@@ -19,5 +19,10 @@
 mod config;
 mod device;
 mod macronix;
+mod registers;
+mod security;
+
+#[cfg(test)]
+mod tests;
 
 pub use crate::device::SecureSpiFlash;

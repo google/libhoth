@@ -22,9 +22,16 @@ use mutask_types::error::ErrorCode;
 /// Borrows a [`mutask_flash_spi::SpiFlash`] after verifying an allowlisted ASP-capable JEDEC ID.
 pub struct SecureSpiFlash<'a, S: SpiHost> {
     pub(crate) flash: &'a SpiFlash<S>,
+    pub(crate) vendor: FlashVendor,
 }
 
 impl<'a, S: SpiHost> SecureSpiFlash<'a, S> {
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn new_for_test(flash: &'a SpiFlash<S>, vendor: FlashVendor) -> Self {
+        Self { flash, vendor }
+    }
+
     /// Returns the underlying [`SpiFlash`] driver.
     #[must_use]
     pub const fn spi_flash(&self) -> &'a SpiFlash<S> {
@@ -33,11 +40,11 @@ impl<'a, S: SpiHost> SecureSpiFlash<'a, S> {
 }
 
 impl<'a, E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'a, S> {
-    /// Probes the JEDEC ID (`9Fh`) on `flash` and rejects unrecognized or unverified silicon.
+    /// Probes the JEDEC ID (`9Fh`) on `flash` and binds its verified vendor state machine.
     pub fn try_new(flash: &'a SpiFlash<S>) -> Result<Self, E> {
         flash.wait_for_busy_to_clear()?;
-        FlashVendor::probe(flash)?;
-        Ok(Self { flash })
+        let vendor = FlashVendor::probe(flash)?;
+        Ok(Self { flash, vendor })
     }
 }
 
@@ -85,6 +92,7 @@ mod test {
         let flash = SpiFlash::new(known_spi, test_spi_flash_config());
         let known =
             SecureSpiFlash::try_from(&flash).expect("expected Macronix MX66L1G45G to match");
+        assert_eq!(known.vendor, FlashVendor::Macronix);
         assert!(core::ptr::eq(known.spi_flash(), &flash));
 
         // Unverified Macronix part (MX25U12835F `[0xC2, 0x25, 0x38]`) must be rejected.
