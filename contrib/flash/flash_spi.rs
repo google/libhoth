@@ -278,6 +278,10 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SpiFlash<S> {
         SfdpReader::new(self.sfdp_bytes())
     }
 
+    pub fn spi(&self) -> &S {
+        &self.spi
+    }
+
     pub fn config(&self) -> &SpiFlashConfig {
         &self.config
     }
@@ -301,7 +305,7 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SpiFlash<S> {
         self.wait_for_busy_to_clear()
     }
 
-    fn wait_for_busy_to_clear(&self) -> Result<(), E> {
+    pub fn wait_for_busy_to_clear(&self) -> Result<(), E> {
         let mut status = Status::new_zeroed();
         loop {
             self.spi
@@ -2142,5 +2146,20 @@ mod test {
             Err(FLASH_GENERIC_ADDR_OUT_OF_BOUNDS),
             AddressingMode::_3ByteWithDummy.write_prefix(&mut buf, OP_READ, 0x1234_5678)
         );
+    }
+
+    #[test]
+    fn test_spi_accessor_and_wait_for_busy_to_clear() {
+        let mut fake_spi = FakeSpiHost::new();
+        preprogram_sfdp(&mut fake_spi, gen_sfdp(8 * MIB));
+        let flash = SpiFlash::new_from_sfdp_conservative(fake_spi).unwrap();
+
+        flash
+            .spi()
+            .preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_WIP]).into());
+        flash
+            .spi()
+            .preprogram_data_response((&[OP_STATUS]).into(), (&[STATUS_READY]).into());
+        assert_eq!(flash.wait_for_busy_to_clear(), Ok(()));
     }
 }
