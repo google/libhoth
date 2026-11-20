@@ -15,6 +15,8 @@
 //! Verified SPI NOR flash vendor identification (`9Fh`).
 
 use crate::macronix::JEDEC_ID_MX66L1G45G;
+use crate::micron::JEDEC_ID_MT25QL256;
+use crate::micron::supports_asp;
 use mutask_flash_spi::SpiFlash;
 use mutask_spi::SpiHost;
 use mutask_types::error::ErrorCode;
@@ -24,10 +26,11 @@ use mutask_types::error::FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FlashVendor {
     Macronix,
+    Micron,
 }
 
 impl FlashVendor {
-    /// Probes the JEDEC ID (`9Fh`) on `flash` and matches against verified ASP-capable silicon.
+    /// Probes the JEDEC ID (`9Fh`, plus Extended Device ID on Micron) on `flash` and matches verified silicon.
     pub(crate) fn probe<E: From<ErrorCode>, S: SpiHost<Error = E>>(
         flash: &SpiFlash<S>,
     ) -> Result<Self, E> {
@@ -35,6 +38,16 @@ impl FlashVendor {
         flash.read_jedec_id(&mut jedec_id)?;
         match jedec_id {
             JEDEC_ID_MX66L1G45G => Ok(Self::Macronix),
+            JEDEC_ID_MT25QL256 => {
+                // Distinguish 2nd-gen ASP-capable `MT25Q` from 1st-gen `N25Q` via Extended Device ID byte 4 bit 6.
+                let mut micron_id = [0u8; 5];
+                flash.read_jedec_id(&mut micron_id)?;
+                if supports_asp(&micron_id) {
+                    Ok(Self::Micron)
+                } else {
+                    Err(E::from(FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE))
+                }
+            }
             _ => Err(E::from(FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE)),
         }
     }
@@ -50,20 +63,21 @@ mod test {
 
     const OP_READ_JEDEC_ID: u8 = 0x9F;
 
+    fn test_config() -> SpiFlashConfig {
+        SpiFlashConfig {
+            read: SfCmd::READ,
+            program: SfCmd::PROGRAM,
+            erase4k: SfCmd::ERASE,
+            erase64k: SfCmd::ERASE64K,
+            size: NonZero::new(1 << 20).unwrap(),
+            quad_enable_req: None,
+        }
+    }
+
     fn flash_with_jedec_id(jedec_id: [u8; 3]) -> SpiFlash<FakeSpiHost<'static>> {
         let spi = FakeSpiHost::new();
         spi.preprogram_data_response((&[OP_READ_JEDEC_ID]).into(), jedec_id.to_vec().into());
-        SpiFlash::new(
-            spi,
-            SpiFlashConfig {
-                read: SfCmd::READ,
-                program: SfCmd::PROGRAM,
-                erase4k: SfCmd::ERASE,
-                erase64k: SfCmd::ERASE64K,
-                size: NonZero::new(1 << 20).unwrap(),
-                quad_enable_req: None,
-            },
-        )
+        SpiFlash::new(spi, test_config())
     }
 
     #[test]
@@ -72,10 +86,22 @@ mod test {
             FlashVendor::probe(&flash_with_jedec_id(JEDEC_ID_MX66L1G45G)),
             Ok(FlashVendor::Macronix)
         );
-        // Unverified Macronix parts (e.g., MX25U12835F `[0xC2, 0x25, 0x38]`) must be rejected.
+
+        let mt25q_spi = FakeSpiHost::new();
+        mt25q_spi
+            .preprogram_data_response((&[OP_READ_JEDEC_ID]).into(), (&JEDEC_ID_MT25QL256).into());
+        mt25q_spi.preprogram_data_response(
+            (&[OP_READ_JEDEC_ID]).into(),
+            (&[0x20, 0xBA, 0x19, 0x10, 0x44]).into(),
+        );
+        let mt25q_flash = SpiFlash::new(mt25q_spi, test_config());
+        assert_eq!(FlashVendor::probe(&mt25q_flash), Ok(FlashVendor::Micron));
+
+        // Unverified Macronix/Micron parts must be rejected.
         for unverified in [
             [0xC2, 0x25, 0x38],
             [0xC2, 0x00, 0x00],
+            [0x20, 0xBB, 0x19],
             [0x20, 0x00, 0x00],
             [0x00, 0x00, 0x00],
             [0xEF, 0x40, 0x18],

@@ -17,6 +17,7 @@
 use crate::config::FlashVendor;
 use crate::device::SecureSpiFlash;
 use crate::macronix::OP_WPSEL;
+use crate::micron::OP_CLFSR_MICRON;
 use crate::registers::LOCK_REG_PWD_LOCKED;
 use crate::registers::LOCK_REG_PWDMLB;
 use crate::registers::OP_RDPASS;
@@ -43,6 +44,9 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
     fn abort_write(&self) {
         match self.vendor {
             FlashVendor::Macronix => {}
+            FlashVendor::Micron => {
+                let _ = self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut []);
+            }
         }
         let _ = self.write_disable();
     }
@@ -67,9 +71,10 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
         self.wait_for_busy_to_clear()
     }
 
-    /// Stage 0: Enters ASP mode (`WPSEL` on Macronix) and clears volatile DPBs.
+    /// Stage 0: Enters ASP mode (`WPSEL` on Macronix; no-op on Micron) and clears volatile DPBs.
     pub(crate) fn enable_advanced_protection(&self) -> Result<(), E> {
         match self.vendor {
+            FlashVendor::Micron => Ok(()),
             FlashVendor::Macronix => {
                 if !self.is_asp_mode()? {
                     self.wren_cmd_wait(&[OP_WPSEL])?;

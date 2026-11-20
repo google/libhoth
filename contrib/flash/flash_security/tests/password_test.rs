@@ -18,6 +18,9 @@ use super::mocks::*;
 use crate::config::FlashVendor;
 use crate::macronix::OP_RDSCUR;
 use crate::macronix::OP_WPSEL;
+use crate::micron::FlagStatusRegister;
+use crate::micron::OP_CLFSR_MICRON;
+use crate::micron::OP_RDFSR_MICRON;
 use crate::registers::*;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
@@ -310,5 +313,89 @@ fn test_asp_password_lock_query() {
     assert_eq!(
         dev_asp.sec().asp_password_lock(),
         Err(FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER)
+    );
+}
+
+#[test]
+fn test_provision_password_end_to_end_micron_always_advanced() {
+    let dev = FakeFlash::new(FlashVendor::Micron);
+    let pwd = [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x11, 0x22, 0x33];
+    let locked = LOCK_REG_PWD_LOCKED.to_le_bytes();
+
+    // Stage 0: no-op on Micron (no `RDSCUR`, `WPSEL`, or `GBULK`)
+    // Stage 1: `asp_password_lock` reads `RDLR == 0xFFFF`, `RDPASS == [0xFF; 8]`, `WRPASS`, `RDPASS == pwd`
+    dev.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+    dev.preprogram_rx(&[OP_RDPASS], &[0xFF; 8]);
+    dev.preprogram_wrpass_ok(&pwd, &pwd);
+
+    // Stage 2: `lock_password` reads `RDLR == 0xFFFF`, writes `WRLR`, reads `RDLR == locked`
+    dev.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+    dev.preprogram_wren_cmd(&[OP_WRLR, locked[0], locked[1]]);
+    dev.preprogram_rx(&[OP_RDLR], &locked);
+
+    // `unlock_password` reads `RDLR == locked`, clears `CLFSR`, sends `PASSULK`, reads `RDFSR == 0x00`, polls `RDSPBLK`
+    dev.preprogram_rx(&[OP_RDLR], &locked);
+    dev.preprogram_tx(&[OP_CLFSR_MICRON]);
+    let mut passulk = vec![OP_PASSULK];
+    passulk.extend_from_slice(&pwd);
+    dev.preprogram_wren_cmd(&passulk);
+    dev.preprogram_rx(&[OP_RDFSR_MICRON], &[0x00]);
+    dev.preprogram_rx(&[OP_RDSPBLK], &[SPB_LOCK_STATUS_UNLOCKED]);
+
+    assert_eq!(dev.sec().provision_otp_password(&pwd), Ok(()));
+    assert!(!dev.opcodes().contains(&OP_RDSCUR));
+    assert!(!dev.opcodes().contains(&OP_WPSEL));
+    assert!(!dev.opcodes().contains(&OP_GBULK));
+}
+
+#[test]
+fn test_provision_password_resumes_partial_otp_and_clears_sticky_micron_fsr() {
+    let pwd = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+    let partial = [0x11, 0x22, 0x33, 0x44, 0xFF, 0xFF, 0xFF, 0xFF];
+    let locked = LOCK_REG_PWD_LOCKED.to_le_bytes();
+
+    // 1. Partial OTP burn (`(partial & pwd) == pwd`): first attempt only burns `partial` -> returns
+    //    `OPERATION_FAILED` and disarms `WEL` + clears `CLFSR` without locking `PWDMLB`.
+    let dev = FakeFlash::new(FlashVendor::Micron);
+    dev.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+    dev.preprogram_rx(&[OP_RDPASS], &[0xFF; 8]);
+    dev.preprogram_wrpass_ok(&pwd, &partial);
+    dev.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        dev.sec().provision_otp_password(&pwd),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
+    );
+
+    // Retry on the same partially-programmed device:
+    dev.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+    dev.preprogram_rx(&[OP_RDPASS], &partial);
+    dev.preprogram_wrpass_ok(&pwd, &pwd);
+    dev.preprogram_rx(&[OP_RDLR], &0xFEFFu16.to_le_bytes());
+    dev.preprogram_wren_cmd(&[OP_WRLR, locked[0], locked[1]]);
+    dev.preprogram_rx(&[OP_RDLR], &locked);
+    dev.preprogram_rx(&[OP_RDLR], &locked);
+    dev.preprogram_tx(&[OP_CLFSR_MICRON]);
+    let mut passulk = vec![OP_PASSULK];
+    passulk.extend_from_slice(&pwd);
+    dev.preprogram_wren_cmd(&passulk);
+    dev.preprogram_rx(&[OP_RDFSR_MICRON], &[0x00]);
+    dev.preprogram_rx(&[OP_RDSPBLK], &[SPB_LOCK_STATUS_UNLOCKED]);
+    assert_eq!(dev.sec().provision_otp_password(&pwd), Ok(()));
+
+    // 2. Already-locked-down Micron device (`PWDMLB = 0`) where `PASSULK` fails with `PROT_E`:
+    let locked_micron = FakeFlash::new(FlashVendor::Micron);
+    locked_micron.preprogram_rx(&[OP_RDLR], &locked);
+    locked_micron.preprogram_rx(&[OP_RDLR], &locked);
+    locked_micron.preprogram_rx(&[OP_RDLR], &locked);
+    locked_micron.preprogram_tx(&[OP_CLFSR_MICRON]);
+    locked_micron.preprogram_wren_cmd(&passulk);
+    let prot_err = FlagStatusRegister::new().with_prot_err(true).into_bits();
+    locked_micron.preprogram_rx(&[OP_RDFSR_MICRON], &[prot_err]);
+    locked_micron.preprogram_tx(&[OP_CLFSR_MICRON]);
+    locked_micron.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        locked_micron.sec().provision_otp_password(&pwd),
+        Err(FLASH_GENERIC_SECURITY_AUTH_FAILED)
     );
 }

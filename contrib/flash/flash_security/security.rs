@@ -18,6 +18,11 @@ use crate::config::FlashVendor;
 use crate::device::SecureSpiFlash;
 use crate::macronix::OP_RDSCUR;
 use crate::macronix::SecurityRegister;
+use crate::micron::FlagStatusRegister;
+use crate::micron::OP_CLFSR_MICRON;
+use crate::micron::OP_EN4B_MICRON;
+use crate::micron::OP_EX4B_MICRON;
+use crate::micron::OP_RDFSR_MICRON;
 use crate::registers::LOCK_REG_PSTMLB;
 use crate::registers::LOCK_REG_PWDMLB;
 use crate::registers::OP_ESSPB;
@@ -35,6 +40,7 @@ use mutask_types::error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
 use mutask_types::error::FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER;
 use mutask_types::error::FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT;
 use mutask_types::error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
+use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
 use mutask_types::error::FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED;
 use zeroize::Zeroizing;
 
@@ -102,6 +108,7 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
                 self.transfer_req_resp(&[OP_RDSCUR], &mut scur)?;
                 Ok(SecurityRegister::from(scur[0]).wpsel())
             }
+            FlashVendor::Micron => Ok(true),
         }
     }
 
@@ -114,6 +121,7 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
                 }
                 Ok(())
             }
+            FlashVendor::Micron => Ok(()),
         }
     }
 
@@ -122,6 +130,10 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
         // Require `PWDMLB = 0`: when `PWDMLB = 1`, hardware ignores `PASSULK` and `RDSPBLK` defaults to `1`.
         if !self.asp_password_lock()? {
             return Err(E::from(FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED));
+        }
+
+        if self.vendor == FlashVendor::Micron {
+            self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut [])?;
         }
 
         let res = self
@@ -138,6 +150,14 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
                 let mut scur = [0u8; 1];
                 self.transfer_req_resp(&[OP_RDSCUR], &mut scur)?;
                 if SecurityRegister::from(scur[0]).p_fail() {
+                    return Err(E::from(FLASH_GENERIC_SECURITY_AUTH_FAILED));
+                }
+            }
+            FlashVendor::Micron => {
+                let reg = self.read_micron_fsr()?;
+                if reg.p_err() || reg.prot_err() {
+                    let _ = self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut []);
+                    let _ = self.write_disable();
                     return Err(E::from(FLASH_GENERIC_SECURITY_AUTH_FAILED));
                 }
             }
@@ -164,16 +184,45 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
         Ok(status[0])
     }
 
+    fn read_micron_fsr(&self) -> Result<FlagStatusRegister, E> {
+        let mut fsr = [0u8; 1];
+        self.transfer_req_resp(&[OP_RDFSR_MICRON], &mut fsr)?;
+        Ok(FlagStatusRegister::from(fsr[0]))
+    }
+
+    fn check_micron_fsr_errors(&self, check_erase: bool) -> Result<(), E> {
+        let reg = self.read_micron_fsr()?;
+        if reg.prot_err() || reg.p_err() || (check_erase && reg.e_err()) {
+            let _ = self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut []);
+            let _ = self.write_disable();
+            return Err(E::from(FLASH_GENERIC_SECURITY_OPERATION_FAILED));
+        }
+        Ok(())
+    }
+
+    fn set_micron_4b_mode(&self, op: u8) -> Result<(), E> {
+        let res = self
+            .write_enable()
+            .and_then(|()| self.transfer_req_resp(&[op], &mut []));
+        if let Err(e) = res {
+            let _ = self.write_disable();
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// Programs the SPB / PPB bit(s) to protect the 64-KiB block at `addr` (`WRSPB 0xE3`).
     ///
     /// On Macronix, the bottom (`0x0`) and top (`capacity - 64 KiB`) 64-KiB blocks have sixteen
     /// 4-KiB sector SPBs rather than a single 64-KiB SPB, so all 16 sub-sectors are programmed.
+    /// On Micron, `WRSPB` follows the device's 3-byte/4-byte addressing mode (`FSR.ADS`), so this
+    /// temporarily enters 4-byte mode (`EN4B`/`EX4B`) when `ADS == 0` and verifies `FSR` flags.
     pub fn spb_program(&self, addr: u32) -> Result<(), E> {
         const BLOCK_SIZE: u32 = 64 * 1024;
         const SECTOR_SIZE: u32 = 4 * 1024;
 
         self.require_asp_mode()?;
-        let is_split_block = match self.vendor {
+        match self.vendor {
             FlashVendor::Macronix => {
                 let last_block = self
                     .flash
@@ -181,26 +230,47 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
                     .size
                     .get()
                     .saturating_sub(BLOCK_SIZE as usize);
-                addr == 0 || usize::try_from(addr).ok() == Some(last_block)
+                if addr == 0 || usize::try_from(addr).ok() == Some(last_block) {
+                    for offset in (0..BLOCK_SIZE).step_by(SECTOR_SIZE as usize) {
+                        let [b0, b1, b2, b3] = (addr + offset).to_be_bytes();
+                        self.wren_cmd_wait(&[OP_WRSPB, b0, b1, b2, b3])?;
+                    }
+                    Ok(())
+                } else {
+                    let [b0, b1, b2, b3] = addr.to_be_bytes();
+                    self.wren_cmd_wait(&[OP_WRSPB, b0, b1, b2, b3])
+                }
             }
-        };
-
-        if is_split_block {
-            for offset in (0..BLOCK_SIZE).step_by(SECTOR_SIZE as usize) {
-                let [b0, b1, b2, b3] = (addr + offset).to_be_bytes();
-                self.wren_cmd_wait(&[OP_WRSPB, b0, b1, b2, b3])?;
+            FlashVendor::Micron => {
+                let entered_4b = !self.read_micron_fsr()?.addressing_4b();
+                self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut [])?;
+                if entered_4b {
+                    self.set_micron_4b_mode(OP_EN4B_MICRON)?;
+                }
+                let [b0, b1, b2, b3] = addr.to_be_bytes();
+                let res = self
+                    .wren_cmd_wait(&[OP_WRSPB, b0, b1, b2, b3])
+                    .and_then(|()| self.check_micron_fsr_errors(false));
+                if entered_4b {
+                    let exit_res = self.set_micron_4b_mode(OP_EX4B_MICRON);
+                    return res.and(exit_res);
+                }
+                res
             }
-            Ok(())
-        } else {
-            let [b0, b1, b2, b3] = addr.to_be_bytes();
-            self.wren_cmd_wait(&[OP_WRSPB, b0, b1, b2, b3])
         }
     }
 
     /// Erases all SPB / PPB bits, unprotecting all sectors (`ESSPB 0xE4`).
     pub fn spb_erase_all(&self) -> Result<(), E> {
         self.require_asp_mode()?;
-        self.wren_cmd_wait(&[OP_ESSPB])
+        match self.vendor {
+            FlashVendor::Macronix => self.wren_cmd_wait(&[OP_ESSPB]),
+            FlashVendor::Micron => {
+                self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut [])?;
+                self.wren_cmd_wait(&[OP_ESSPB])?;
+                self.check_micron_fsr_errors(true)
+            }
+        }
     }
 
     /// Returns `Ok(true)` if `PWDMLB = 0`, `Ok(false)` if uncommitted, or an error on `PSTMLB = 0` / invalid bits.

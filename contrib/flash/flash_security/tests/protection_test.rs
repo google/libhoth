@@ -17,8 +17,14 @@
 use super::mocks::*;
 use crate::config::FlashVendor;
 use crate::macronix::OP_RDSCUR;
+use crate::micron::FlagStatusRegister;
+use crate::micron::OP_CLFSR_MICRON;
+use crate::micron::OP_EN4B_MICRON;
+use crate::micron::OP_EX4B_MICRON;
+use crate::micron::OP_RDFSR_MICRON;
 use crate::registers::*;
 use mutask_types::error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
+use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
 
 const SPB_TEST_ADDR_A: u32 = 0x0001_0000;
 const SPB_TEST_ADDR_B: u32 = 0x0002_0000;
@@ -95,5 +101,88 @@ fn test_spb_program_macronix_bottom_and_top_split_blocks() {
         dev.opcodes().iter().filter(|&&op| op == OP_WRSPB).count(),
         32,
         "bottom and top 64-KiB blocks on Macronix must each issue 16 4-KiB WRSPB commands"
+    );
+}
+
+#[test]
+fn test_spb_program_and_erase_all_on_micron() {
+    let fsr_4b = FlagStatusRegister::new()
+        .with_addressing_4b(true)
+        .into_bits();
+    let fsr_3b = 0x00u8;
+    let top_block: u32 = (1 << 20) - 64 * 1024;
+    let dev = FakeFlash::new(FlashVendor::Micron);
+
+    dev.preprogram_rx(&[OP_RDSPBLK], &[SPB_LOCK_STATUS_UNLOCKED]);
+
+    // When `FSR.ADS == 1` (already 4-byte mode), `WRSPB` runs without `EN4B`/`EX4B`.
+    for addr in [0u32, SPB_TEST_ADDR_A, top_block] {
+        let [b0, b1, b2, b3] = addr.to_be_bytes();
+        dev.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_4b]);
+        dev.preprogram_tx(&[OP_CLFSR_MICRON]);
+        dev.preprogram_wren_cmd(&[OP_WRSPB, b0, b1, b2, b3]);
+        dev.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_4b]);
+    }
+
+    // `spb_erase_all` clears sticky FSR, sends `ESSPB`, and verifies `RDFSR`.
+    dev.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev.preprogram_wren_cmd(&[OP_ESSPB]);
+    dev.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_4b]);
+
+    assert_eq!(dev.sec().spb_modifiable(), Ok(true));
+    assert_eq!(dev.sec().spb_program(0), Ok(()));
+    assert_eq!(dev.sec().spb_program(SPB_TEST_ADDR_A), Ok(()));
+    assert_eq!(dev.sec().spb_program(top_block), Ok(()));
+    assert_eq!(dev.sec().spb_erase_all(), Ok(()));
+    assert!(!dev.opcodes().contains(&OP_RDSCUR));
+    assert!(!dev.opcodes().contains(&OP_EN4B_MICRON));
+    assert!(!dev.opcodes().contains(&OP_EX4B_MICRON));
+
+    // When `FSR.ADS == 0` (3-byte mode), `spb_program` wraps `WRSPB` with `EN4B`/`EX4B`
+    // so addresses >= 16 MiB (e.g. `0x01FF_0000`) are framed with 4 address bytes.
+    let high_addr: u32 = 0x01FF_0000;
+    let [b0, b1, b2, b3] = high_addr.to_be_bytes();
+    let dev_3b = FakeFlash::new(FlashVendor::Micron);
+    dev_3b.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_3b]);
+    dev_3b.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev_3b.preprogram_tx(&[OP_WRITE_EN]);
+    dev_3b.preprogram_tx(&[OP_EN4B_MICRON]);
+    dev_3b.preprogram_wren_cmd(&[OP_WRSPB, b0, b1, b2, b3]);
+    dev_3b.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_4b]);
+    dev_3b.preprogram_tx(&[OP_WRITE_EN]);
+    dev_3b.preprogram_tx(&[OP_EX4B_MICRON]);
+    assert_eq!(dev_3b.sec().spb_program(high_addr), Ok(()));
+    assert!(dev_3b.opcodes().contains(&OP_EN4B_MICRON));
+    assert!(dev_3b.opcodes().contains(&OP_EX4B_MICRON));
+
+    // Micron FSR `prot_err` on `WRSPB` (in 3-byte mode) must clear `CLFSR`, disarm `WEL`,
+    // restore 3-byte mode via `EX4B`, and return `OPERATION_FAILED`.
+    let fsr_prot_err = FlagStatusRegister::new().with_prot_err(true).into_bits();
+    let dev_err = FakeFlash::new(FlashVendor::Micron);
+    dev_err.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_3b]);
+    dev_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev_err.preprogram_tx(&[OP_WRITE_EN]);
+    dev_err.preprogram_tx(&[OP_EN4B_MICRON]);
+    dev_err.preprogram_wren_cmd(&[OP_WRSPB, 0x00, 0x01, 0x00, 0x00]);
+    dev_err.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_prot_err]);
+    dev_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev_err.preprogram_tx(&[OP_WRITE_DI]);
+    dev_err.preprogram_tx(&[OP_WRITE_EN]);
+    dev_err.preprogram_tx(&[OP_EX4B_MICRON]);
+    assert_eq!(
+        dev_err.sec().spb_program(SPB_TEST_ADDR_A),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
+    );
+
+    // Micron FSR `e_err` on `ESSPB` must clear `CLFSR`, disarm `WEL`, and return `OPERATION_FAILED`.
+    let fsr_e_err = FlagStatusRegister::new().with_e_err(true).into_bits();
+    dev_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev_err.preprogram_wren_cmd(&[OP_ESSPB]);
+    dev_err.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_e_err]);
+    dev_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev_err.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        dev_err.sec().spb_erase_all(),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
     );
 }

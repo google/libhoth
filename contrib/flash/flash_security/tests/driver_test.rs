@@ -171,4 +171,9 @@ fn test_is_asp_mode_and_clear_all_dpb() {
     assert_eq!(mx.sec().is_asp_mode(), Ok(true));
     assert_eq!(mx.sec().clear_all_dpb(), Ok(()));
     assert!(mx.opcodes().contains(&OP_GBULK));
+
+    let micron = FakeFlash::new(FlashVendor::Micron);
+    assert_eq!(micron.sec().is_asp_mode(), Ok(true));
+    assert_eq!(micron.sec().clear_all_dpb(), Ok(()));
+    assert!(micron.silent());
 }

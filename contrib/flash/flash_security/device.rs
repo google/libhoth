@@ -127,5 +127,34 @@ mod test {
             SecureSpiFlash::try_new(&jep106_flash).err(),
             Some(FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE),
         );
+
+        // 2nd-gen Micron MT25QL256 (`0x20, 0xBA, 0x19` with EDID byte 4 bit 6 `0x40` set) matches `FlashVendor::Micron`.
+        let mt25q_spi = FakeSpiHost::new();
+        mt25q_spi.preprogram_data_response((&[OP_RDSR]).into(), (&[0x00]).into());
+        mt25q_spi
+            .preprogram_data_response((&[OP_READ_JEDEC_ID]).into(), (&[0x20, 0xBA, 0x19]).into());
+        mt25q_spi.preprogram_data_response(
+            (&[OP_READ_JEDEC_ID]).into(),
+            (&[0x20, 0xBA, 0x19, 0x10, 0x44]).into(),
+        );
+        let mt25q_flash = SpiFlash::new(mt25q_spi, test_spi_flash_config());
+        let mt25q =
+            SecureSpiFlash::try_new(&mt25q_flash).expect("expected 2nd-gen Micron MT25QL256");
+        assert_eq!(mt25q.vendor, FlashVendor::Micron);
+
+        // 1st-gen Micron N25Q256 (`0x20, 0xBA, 0x19` with EDID byte 4 bit 6 = `0`) must be rejected.
+        let n25q_spi = FakeSpiHost::new();
+        n25q_spi.preprogram_data_response((&[OP_RDSR]).into(), (&[0x00]).into());
+        n25q_spi
+            .preprogram_data_response((&[OP_READ_JEDEC_ID]).into(), (&[0x20, 0xBA, 0x19]).into());
+        n25q_spi.preprogram_data_response(
+            (&[OP_READ_JEDEC_ID]).into(),
+            (&[0x20, 0xBA, 0x19, 0x10, 0x00]).into(),
+        );
+        let n25q_flash = SpiFlash::new(n25q_spi, test_spi_flash_config());
+        assert_eq!(
+            SecureSpiFlash::try_new(&n25q_flash).err(),
+            Some(FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE),
+        );
     }
 }
