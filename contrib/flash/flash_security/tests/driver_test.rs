@@ -12,12 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Tests for `SecureSpiFlash` status polling and ASP mode detection.
+// Tests for `SecureSpiFlash` status polling, zeroization, and SPI frame encoding.
 
 use super::mocks::*;
 use crate::config::FlashVendor;
 use crate::macronix::OP_RDSCUR;
-use crate::registers::OP_RDSR;
+use crate::registers::*;
+use mutask_types::error::ErrorCode;
 
 #[test]
 fn test_wait_for_busy_to_clear_polls_wip() {
@@ -28,6 +29,55 @@ fn test_wait_for_busy_to_clear_polls_wip() {
         flash.opcodes().iter().filter(|&&op| op == OP_RDSR).count(),
         4
     );
+}
+
+#[test]
+fn test_spi_error_propagation() {
+    let err_spi = ErrorCode::new_const(0xDEAD);
+    let spi_failing = FakeFlash::new(FlashVendor::Macronix);
+    spi_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    spi_failing.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
+    spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
+    spi_failing.preprogram_tx(&[OP_WRITE_DI]);
+    spi_failing.preprogram_err(&[OP_RDSPBLK], err_spi);
+    spi_failing.preprogram_err(&[OP_RDLR], err_spi);
+
+    assert_eq!(spi_failing.sec().unlock_password(&[0; 8]), Err(err_spi));
+    assert_eq!(spi_failing.sec().spb_read_lock_status(), Err(err_spi));
+    assert_eq!(spi_failing.sec().read_lock_register(), Err(err_spi));
+
+    let err_ready = ErrorCode::new_const(0xBEEF);
+    let ready_failing = FakeFlash::new(FlashVendor::Macronix);
+    let mut passulk_zero = vec![OP_PASSULK];
+    passulk_zero.extend_from_slice(&[0; 8]);
+    ready_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    ready_failing.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
+    ready_failing.preprogram_tx(&[OP_WRITE_EN]);
+    ready_failing.preprogram_tx(&passulk_zero);
+    ready_failing.preprogram_err(&[OP_RDSR], err_ready);
+    ready_failing.preprogram_tx(&[OP_WRITE_DI]);
+
+    assert_eq!(ready_failing.sec().unlock_password(&[0; 8]), Err(err_ready));
+}
+
+#[test]
+fn test_password_and_lock_register_frame_encoding() {
+    let pwd = [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+    let flash = FakeFlash::new(FlashVendor::Macronix);
+    let mut expected_passulk = vec![OP_PASSULK];
+    expected_passulk.extend_from_slice(&pwd);
+    flash.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    flash.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
+    flash.preprogram_wren_cmd(&expected_passulk);
+    flash.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    flash.preprogram_rx(&[OP_RDSPBLK], &[SPB_LOCK_STATUS_UNLOCKED]);
+    flash.preprogram_rx(&[OP_RDLR], &[0x34, 0x12]);
+
+    assert_eq!(flash.sec().unlock_password(&pwd), Ok(()));
+    assert_eq!(flash.sec().read_lock_register(), Ok(0x1234));
+
+    assert_eq!(flash.frame_for(OP_PASSULK), Some(expected_passulk));
+    assert_eq!(flash.frame_for(OP_RDLR), Some(vec![OP_RDLR, 0x00, 0x00]));
 }
 
 #[test]

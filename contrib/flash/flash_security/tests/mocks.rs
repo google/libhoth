@@ -16,16 +16,21 @@
 
 use crate::SecureSpiFlash;
 use crate::config::FlashVendor;
+use crate::macronix::OP_RDSCUR;
 use crate::macronix::SecurityRegister;
+use crate::registers::OP_RDLR;
 use crate::registers::OP_RDSR;
+use crate::registers::OP_WRITE_EN;
 use crate::registers::SR_WIP;
 use core::num::NonZero;
 use mutask_flash_spi::SfCmd;
 use mutask_flash_spi::SpiFlash;
 use mutask_flash_spi::SpiFlashConfig;
 use mutask_spi_fake::FakeSpiHost;
+use mutask_types::error::ErrorCode;
 
 pub(crate) const SCUR_WPSEL: u8 = SecurityRegister::new().with_wpsel(true).into_bits();
+pub(crate) const SCUR_P_FAIL: u8 = SecurityRegister::new().with_p_fail(true).into_bits();
 
 pub(crate) fn test_spi_flash_config() -> SpiFlashConfig {
     SpiFlashConfig {
@@ -56,9 +61,18 @@ impl FakeFlash {
         SecureSpiFlash::new_for_test(&self.flash, self.vendor)
     }
 
+    pub(crate) fn preprogram_tx(&self, req: &[u8]) {
+        self.spi
+            .preprogram_data_response(req.to_vec().into(), (&[]).into());
+    }
+
     pub(crate) fn preprogram_rx(&self, req: &[u8], resp: &[u8]) {
         self.spi
             .preprogram_data_response(req.to_vec().into(), resp.to_vec().into());
+    }
+
+    pub(crate) fn preprogram_err(&self, req: &[u8], err: ErrorCode) {
+        self.spi.preprogram_error_response(req.to_vec().into(), err);
     }
 
     pub(crate) fn preprogram_wait(&self, wip_polls: u32) {
@@ -68,11 +82,30 @@ impl FakeFlash {
         self.preprogram_rx(&[OP_RDSR], &[0x00]);
     }
 
+    pub(crate) fn preprogram_wren_cmd(&self, cmd_frame: &[u8]) {
+        self.preprogram_tx(&[OP_WRITE_EN]);
+        self.preprogram_tx(cmd_frame);
+        self.preprogram_wait(0);
+    }
+
     pub(crate) fn opcodes(&self) -> Vec<u8> {
         self.spi
             .log()
             .iter()
             .filter_map(|transfer| transfer.tx.first().copied())
             .collect()
+    }
+
+    pub(crate) fn frame_for(&self, op: u8) -> Option<Vec<u8>> {
+        self.spi
+            .log()
+            .iter()
+            .find(|transfer| transfer.tx.first() == Some(&op))
+            .map(|transfer| transfer.tx.clone())
+    }
+
+    pub(crate) fn preprogram_mode_lock(&self, lock_reg: u16) {
+        self.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+        self.preprogram_rx(&[OP_RDLR], &lock_reg.to_le_bytes());
     }
 }

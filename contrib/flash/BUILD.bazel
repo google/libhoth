@@ -178,6 +178,7 @@ rust_library(
     deps = [
         ":flash_spi",
         "//third_party:zerocopy",
+        "//third_party:zeroize",
         "@mutask//contrib/spi",
         "@mutask//types",
     ],
