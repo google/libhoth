@@ -165,6 +165,34 @@ rust_test(
 )
 
 rust_library(
+    name = "flash_security",
+    srcs = glob(["flash_security/**/*.rs"]),
+    crate_name = "mutask_flash_security",
+    crate_root = "flash_security/flash_security.rs",
+    edition = "2024",
+    proc_macro_deps = [
+        "//third_party:bitfield_struct",
+        "//third_party:zerocopy_derive",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flash_spi",
+        "//third_party:zerocopy",
+        "@mutask//contrib/spi",
+        "@mutask//types",
+    ],
+)
+
+rust_test(
+    name = "flash_security_test",
+    crate = ":flash_security",
+    edition = "2024",
+    deps = [
+        "@mutask//contrib/spi:spi_fake",
+    ],
+)
+
+rust_library(
     name = "flash_fake",
     srcs = [
         "flash_fake.rs",
