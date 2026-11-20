@@ -124,7 +124,7 @@ mod tests {
     use super::*;
     use crate::crypto::Algorithm;
     use crate::inspect::inspect_file;
-    use crate::krr::RecordBuilder;
+    use crate::krr::KrrRecordBuilder;
     use openprot_tlv::TlvData;
 
     /// The complete 12-byte wire image for N = 7.
@@ -268,7 +268,7 @@ mod tests {
         );
 
         // A key rotation record is not a MAUV record.
-        let krot = RecordBuilder::new()
+        let krot = KrrRecordBuilder::new()
             .add_fingerprint(
                 crypto_rust_proto::KeyDomain::PayloadProd,
                 Algorithm::P256,
