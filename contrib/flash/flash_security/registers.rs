@@ -24,8 +24,11 @@ pub(crate) const SR_WIP: u8 = 1 << 0;
 pub(crate) const OP_WRITE_EN: u8 = 0x06;
 pub(crate) const OP_WRITE_DI: u8 = 0x04;
 
-/// 64-bit Password Unlock (`PASSULK`) and 16-bit Lock / ASP Register Read (`RDLR`) shared by Macronix and Micron.
+/// 64-bit Password (`RDPASS`, `WRPASS`, `PASSULK`) and 16-bit Lock / ASP Register (`WRLR`, `RDLR`) opcodes.
+pub(crate) const OP_RDPASS: u8 = 0x27;
+pub(crate) const OP_WRPASS: u8 = 0x28;
 pub(crate) const OP_PASSULK: u8 = 0x29;
+pub(crate) const OP_WRLR: u8 = 0x2C;
 pub(crate) const OP_RDLR: u8 = 0x2D;
 
 /// Sector protection opcodes (`SPBLK 0xA6` is omitted as `PWDMLB = 0` locks SPBs on reset).
@@ -44,5 +47,5 @@ pub(crate) const LOCK_REG_PSTMLB: u16 = 1 << 1;
 /// Lock / ASP register bit 2 (`PWDMLB`): burning to `0` permanently selects Password Protection Mode.
 pub(crate) const LOCK_REG_PWDMLB: u16 = 1 << 2;
 
-#[cfg(test)]
+/// Lock Register value with `PWDMLB` burned (`0xFFFB`).
 pub(crate) const LOCK_REG_PWD_LOCKED: u16 = !LOCK_REG_PWDMLB;

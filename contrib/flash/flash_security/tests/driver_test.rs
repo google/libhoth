@@ -35,6 +35,8 @@ fn test_wait_for_busy_to_clear_polls_wip() {
 fn test_spi_error_propagation() {
     let err_spi = ErrorCode::new_const(0xDEAD);
     let spi_failing = FakeFlash::new(FlashVendor::Macronix);
+    spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
+    spi_failing.preprogram_err(&[OP_RDPASS], err_spi);
     spi_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
     spi_failing.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
     spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
@@ -46,15 +48,27 @@ fn test_spi_error_propagation() {
     spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
     spi_failing.preprogram_tx(&[OP_WRITE_DI]);
     spi_failing.preprogram_err(&[OP_RDSPBLK], err_spi);
+    spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
     spi_failing.preprogram_err(&[OP_RDLR], err_spi);
     spi_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
     spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
     spi_failing.preprogram_tx(&[OP_WRITE_DI]);
 
+    assert_eq!(spi_failing.sec().write_password(&[0; 8]), Err(err_spi));
+    let mut raw_pwd = [0xA5u8; 8];
+    assert_eq!(
+        spi_failing.sec().read_raw_password(&mut raw_pwd),
+        Err(err_spi)
+    );
+    assert_eq!(
+        raw_pwd, [0u8; 8],
+        "read_raw_password must zeroize output buffer on error"
+    );
     assert_eq!(spi_failing.sec().unlock_password(&[0; 8]), Err(err_spi));
     assert_eq!(spi_failing.sec().spb_program(0x1000), Err(err_spi));
     assert_eq!(spi_failing.sec().spb_erase_all(), Err(err_spi));
     assert_eq!(spi_failing.sec().spb_read_lock_status(), Err(err_spi));
+    assert_eq!(spi_failing.sec().write_lock_register(0x1234), Err(err_spi));
     assert_eq!(spi_failing.sec().read_lock_register(), Err(err_spi));
     assert_eq!(spi_failing.sec().clear_all_dpb(), Err(err_spi));
 
@@ -65,6 +79,9 @@ fn test_spi_error_propagation() {
         f.preprogram_tx(cmd);
         f.preprogram_err(&[OP_RDSR], err_ready);
     };
+    let mut wrpass_zero = vec![OP_WRPASS];
+    wrpass_zero.extend_from_slice(&[0; 8]);
+    preprogram_fail_wait(&ready_failing, &wrpass_zero);
 
     let mut passulk_zero = vec![OP_PASSULK];
     passulk_zero.extend_from_slice(&[0; 8]);
@@ -79,10 +96,16 @@ fn test_spi_error_propagation() {
     ready_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
     preprogram_fail_wait(&ready_failing, &[OP_ESSPB]);
     ready_failing.preprogram_tx(&[OP_WRITE_DI]);
+    preprogram_fail_wait(&ready_failing, &[OP_WRLR, 0x34, 0x12]);
 
+    assert_eq!(ready_failing.sec().write_password(&[0; 8]), Err(err_ready));
     assert_eq!(ready_failing.sec().unlock_password(&[0; 8]), Err(err_ready));
     assert_eq!(ready_failing.sec().spb_program(0x1000), Err(err_ready));
     assert_eq!(ready_failing.sec().spb_erase_all(), Err(err_ready));
+    assert_eq!(
+        ready_failing.sec().write_lock_register(0x1234),
+        Err(err_ready)
+    );
 }
 
 #[test]
@@ -102,19 +125,34 @@ fn test_flash_security_u32_address_serialization() {
 fn test_password_and_lock_register_frame_encoding() {
     let pwd = [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
     let flash = FakeFlash::new(FlashVendor::Macronix);
+    let mut expected_wrpass = vec![OP_WRPASS];
+    expected_wrpass.extend_from_slice(&pwd);
     let mut expected_passulk = vec![OP_PASSULK];
     expected_passulk.extend_from_slice(&pwd);
+    flash.preprogram_wren_cmd(&expected_wrpass);
     flash.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
     flash.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
     flash.preprogram_wren_cmd(&expected_passulk);
     flash.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
     flash.preprogram_rx(&[OP_RDSPBLK], &[SPB_LOCK_STATUS_UNLOCKED]);
+    flash.preprogram_wren_cmd(&[OP_WRLR, 0x34, 0x12]);
+    flash.preprogram_rx(&[OP_RDPASS], &pwd);
     flash.preprogram_rx(&[OP_RDLR], &[0x34, 0x12]);
 
+    assert_eq!(flash.sec().write_password(&pwd), Ok(()));
     assert_eq!(flash.sec().unlock_password(&pwd), Ok(()));
+    assert_eq!(flash.sec().write_lock_register(0x1234), Ok(()));
+    let mut read_pwd = [0u8; 8];
+    assert_eq!(flash.sec().read_raw_password(&mut read_pwd), Ok(()));
+    assert_eq!(read_pwd, pwd);
     assert_eq!(flash.sec().read_lock_register(), Ok(0x1234));
 
+    assert_eq!(flash.frame_for(OP_WRPASS), Some(expected_wrpass));
     assert_eq!(flash.frame_for(OP_PASSULK), Some(expected_passulk));
+    assert_eq!(flash.frame_for(OP_WRLR), Some(vec![OP_WRLR, 0x34, 0x12]));
+    let mut expected_rdpass = vec![OP_RDPASS];
+    expected_rdpass.extend_from_slice(&[0u8; 8]);
+    assert_eq!(flash.frame_for(OP_RDPASS), Some(expected_rdpass));
     assert_eq!(flash.frame_for(OP_RDLR), Some(vec![OP_RDLR, 0x00, 0x00]));
 }
 

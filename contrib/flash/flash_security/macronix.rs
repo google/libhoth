@@ -35,6 +35,9 @@ pub(crate) const JEDEC_ID_MX66L1G45G: [u8; 3] = [
 /// Read Security Register (`RDSCUR 0x2B`, MX66L1G45G Section 9-5).
 pub(crate) const OP_RDSCUR: u8 = 0x2B;
 
+/// Write Protection Selection (`WPSEL 0x68`, MX66L1G45G Section 9-5): irreversibly enables ASP mode.
+pub(crate) const OP_WPSEL: u8 = 0x68;
+
 /// 1-byte Macronix Security Register (`RDSCUR 0x2B`, MX66L1G45G Section 9-5 / Table 9).
 #[bitfield(u8)]
 #[derive(PartialEq, Eq)]

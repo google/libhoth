@@ -12,17 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Tests for password unlock and lock-register mode queries on `SecureSpiFlash`.
+// Tests for password unlock, lock-register mode queries, and OTP stage helpers on `SecureSpiFlash`.
 
 use super::mocks::*;
 use crate::config::FlashVendor;
 use crate::macronix::OP_RDSCUR;
+use crate::macronix::OP_WPSEL;
 use crate::registers::*;
 use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
 use mutask_types::error::FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER;
 use mutask_types::error::FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT;
 use mutask_types::error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
+use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
+use mutask_types::error::FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH;
 use mutask_types::error::FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED;
 
 fn passulk_frame(pwd: &[u8; 8]) -> [u8; 9] {
@@ -125,6 +128,160 @@ fn test_unlock_password_rejects_bp_mode_and_uncommitted_pwdmlb() {
         Err(FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED)
     );
     assert!(!unlocked_pwdmlb.opcodes().contains(&OP_PASSULK));
+}
+
+#[test]
+fn test_provision_password_end_to_end_from_legacy_bp_mode_macronix() {
+    let dev = FakeFlash::new(FlashVendor::Macronix);
+    let pwd = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+
+    // Stage 0: `enable_advanced_protection`
+    dev.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    dev.preprogram_wren_cmd(&[OP_WPSEL]);
+    dev.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    dev.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    dev.preprogram_wren_cmd(&[OP_GBULK]);
+
+    // Stage 1: `set_password`
+    dev.preprogram_mode_lock(0xFFFF);
+    dev.preprogram_rx(&[OP_RDPASS], &[0xFF; 8]);
+    dev.preprogram_wrpass_ok(&pwd, &pwd);
+
+    // Stage 2: `lock_password` + `unlock_password`
+    dev.preprogram_wrlr_pwd_lock();
+    dev.preprogram_passulk_ok(&pwd);
+
+    assert_eq!(dev.sec().provision_otp_password(&pwd), Ok(()));
+    assert!(dev.opcodes().contains(&OP_WPSEL));
+    assert!(dev.opcodes().contains(&OP_GBULK));
+    assert!(dev.opcodes().contains(&OP_WRPASS));
+    assert!(dev.opcodes().contains(&OP_WRLR));
+    assert!(dev.opcodes().contains(&OP_PASSULK));
+}
+
+#[test]
+fn test_provision_password_idempotent_when_already_locked() {
+    let dev = FakeFlash::new(FlashVendor::Macronix);
+    let pwd = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+
+    // Stage 0: already in ASP mode -> clears DPB
+    dev.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    dev.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    dev.preprogram_wren_cmd(&[OP_GBULK]);
+
+    // Stage 1: `asp_password_lock() == true` -> skips `RDPASS` and `WRPASS`
+    dev.preprogram_mode_lock(LOCK_REG_PWD_LOCKED);
+
+    // Stage 2: `lock_password` sees `PWDMLB == 0` -> skips `WRLR`; `unlock_password` succeeds
+    dev.preprogram_mode_lock(LOCK_REG_PWD_LOCKED);
+    dev.preprogram_passulk_ok(&pwd);
+
+    assert_eq!(dev.sec().provision_otp_password(&pwd), Ok(()));
+    assert!(!dev.opcodes().contains(&OP_WPSEL));
+    assert!(!dev.opcodes().contains(&OP_RDPASS));
+    assert!(!dev.opcodes().contains(&OP_WRPASS));
+    assert!(!dev.opcodes().contains(&OP_WRLR));
+    assert!(dev.opcodes().contains(&OP_PASSULK));
+}
+
+#[test]
+fn test_provision_password_rejects_all_ones_and_mismatched_password() {
+    let dev_ones = FakeFlash::new(FlashVendor::Macronix);
+    assert_eq!(
+        dev_ones.sec().provision_otp_password(&[0xFF; 8]),
+        Err(FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH)
+    );
+    assert!(dev_ones.silent());
+    assert_eq!(
+        dev_ones.sec().set_password(&[0xFF; 8]),
+        Err(FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH)
+    );
+
+    // Pre-existing different password in OTP must fail with `PASSWORD_MISMATCH` without issuing `WRPASS`.
+    let dev_mismatch = FakeFlash::new(FlashVendor::Macronix);
+    dev_mismatch.preprogram_mode_lock(0xFFFF);
+    dev_mismatch.preprogram_rx(&[OP_RDPASS], &[0xAA; 8]);
+    assert_eq!(
+        dev_mismatch.sec().set_password(&[0x55; 8]),
+        Err(FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH)
+    );
+    assert!(!dev_mismatch.opcodes().contains(&OP_WRPASS));
+
+    // Conflicting `0` bit on readback after `WRPASS` (`0xF1` -> `0xF0`) must disarm `WEL` and fail with `PASSWORD_MISMATCH`.
+    let dev_flip = FakeFlash::new(FlashVendor::Macronix);
+    let target = [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF1];
+    let flipped = [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0];
+    dev_flip.preprogram_mode_lock(0xFFFF);
+    dev_flip.preprogram_rx(&[OP_RDPASS], &[0xFF; 8]);
+    dev_flip.preprogram_wrpass_ok(&target, &flipped);
+    dev_flip.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        dev_flip.sec().set_password(&target),
+        Err(FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH)
+    );
+    assert!(dev_flip.opcodes().contains(&OP_WRITE_DI));
+
+    // Dropped `WRPASS` (readback remains `[0xFF; 8]`) must disarm `WEL` and return `OPERATION_FAILED`.
+    let dev_dropped = FakeFlash::new(FlashVendor::Macronix);
+    dev_dropped.preprogram_mode_lock(0xFFFF);
+    dev_dropped.preprogram_rx(&[OP_RDPASS], &[0xFF; 8]);
+    dev_dropped.preprogram_wrpass_ok(&target, &[0xFF; 8]);
+    dev_dropped.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        dev_dropped.sec().set_password(&target),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
+    );
+    assert!(dev_dropped.opcodes().contains(&OP_WRITE_DI));
+}
+
+#[test]
+fn test_stage_helpers_error_handling() {
+    // Stage 0: `WPSEL` fails to set bit 7 in `RDSCUR` -> returns `AUTH_FAILED` and disarms `WEL`.
+    let dev_wpsel = FakeFlash::new(FlashVendor::Macronix);
+    dev_wpsel.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    dev_wpsel.preprogram_wren_cmd(&[OP_WPSEL]);
+    dev_wpsel.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    dev_wpsel.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        dev_wpsel.sec().enable_advanced_protection(),
+        Err(FLASH_GENERIC_SECURITY_AUTH_FAILED)
+    );
+    assert!(dev_wpsel.opcodes().contains(&OP_WRITE_DI));
+
+    // Stage 2: `lock_password` rejects BP mode, conflicting `PSTMLB = 0`, and invalid `0x0000` lock reg.
+    let dev_bp = FakeFlash::new(FlashVendor::Macronix);
+    dev_bp.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    assert_eq!(
+        dev_bp.sec().lock_password(),
+        Err(FLASH_GENERIC_SECURITY_NOT_ASP_MODE)
+    );
+
+    let dev_pst = FakeFlash::new(FlashVendor::Macronix);
+    dev_pst.preprogram_mode_lock(!LOCK_REG_PSTMLB);
+    assert_eq!(
+        dev_pst.sec().lock_password(),
+        Err(FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT)
+    );
+
+    let dev_invalid = FakeFlash::new(FlashVendor::Macronix);
+    dev_invalid.preprogram_mode_lock(!(LOCK_REG_PSTMLB | LOCK_REG_PWDMLB));
+    assert_eq!(
+        dev_invalid.sec().lock_password(),
+        Err(FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER)
+    );
+
+    // Stage 2: `WRLR` fails to clear `PWDMLB` on readback -> returns `AUTH_FAILED` and disarms `WEL`.
+    let dev_wrlr = FakeFlash::new(FlashVendor::Macronix);
+    let locked = LOCK_REG_PWD_LOCKED.to_le_bytes();
+    dev_wrlr.preprogram_mode_lock(0xFFFF);
+    dev_wrlr.preprogram_wren_cmd(&[OP_WRLR, locked[0], locked[1]]);
+    dev_wrlr.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+    dev_wrlr.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        dev_wrlr.sec().lock_password(),
+        Err(FLASH_GENERIC_SECURITY_AUTH_FAILED)
+    );
+    assert!(dev_wrlr.opcodes().contains(&OP_WRITE_DI));
 }
 
 #[test]

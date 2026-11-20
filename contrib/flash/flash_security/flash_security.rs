@@ -19,6 +19,7 @@
 mod config;
 mod device;
 mod macronix;
+mod provisioning;
 mod registers;
 mod security;
 

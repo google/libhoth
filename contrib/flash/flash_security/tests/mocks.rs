@@ -18,9 +18,16 @@ use crate::SecureSpiFlash;
 use crate::config::FlashVendor;
 use crate::macronix::OP_RDSCUR;
 use crate::macronix::SecurityRegister;
+use crate::registers::LOCK_REG_PWD_LOCKED;
+use crate::registers::OP_PASSULK;
 use crate::registers::OP_RDLR;
+use crate::registers::OP_RDPASS;
+use crate::registers::OP_RDSPBLK;
 use crate::registers::OP_RDSR;
 use crate::registers::OP_WRITE_EN;
+use crate::registers::OP_WRLR;
+use crate::registers::OP_WRPASS;
+use crate::registers::SPB_LOCK_STATUS_UNLOCKED;
 use crate::registers::SR_WIP;
 use core::num::NonZero;
 use mutask_flash_spi::SfCmd;
@@ -107,5 +114,34 @@ impl FakeFlash {
     pub(crate) fn preprogram_mode_lock(&self, lock_reg: u16) {
         self.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
         self.preprogram_rx(&[OP_RDLR], &lock_reg.to_le_bytes());
+    }
+
+    pub(crate) fn silent(&self) -> bool {
+        self.spi.log().is_empty()
+    }
+
+    pub(crate) fn preprogram_passulk_ok(&self, pwd: &[u8; 8]) {
+        let mut frame = vec![OP_PASSULK];
+        frame.extend_from_slice(pwd);
+        self.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+        self.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
+        self.preprogram_wren_cmd(&frame);
+        self.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+        self.preprogram_rx(&[OP_RDSPBLK], &[SPB_LOCK_STATUS_UNLOCKED]);
+    }
+
+    pub(crate) fn preprogram_wrpass_ok(&self, pwd: &[u8; 8], actual: &[u8; 8]) {
+        let mut frame = vec![OP_WRPASS];
+        frame.extend_from_slice(pwd);
+        self.preprogram_wren_cmd(&frame);
+        self.preprogram_rx(&[OP_RDPASS], actual);
+    }
+
+    pub(crate) fn preprogram_wrlr_pwd_lock(&self) {
+        let locked = LOCK_REG_PWD_LOCKED.to_le_bytes();
+        self.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+        self.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+        self.preprogram_wren_cmd(&[OP_WRLR, locked[0], locked[1]]);
+        self.preprogram_rx(&[OP_RDLR], &locked);
     }
 }
