@@ -39,25 +39,63 @@ fn test_spi_error_propagation() {
     spi_failing.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
     spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
     spi_failing.preprogram_tx(&[OP_WRITE_DI]);
+    spi_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
+    spi_failing.preprogram_tx(&[OP_WRITE_DI]);
+    spi_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
+    spi_failing.preprogram_tx(&[OP_WRITE_DI]);
     spi_failing.preprogram_err(&[OP_RDSPBLK], err_spi);
     spi_failing.preprogram_err(&[OP_RDLR], err_spi);
+    spi_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    spi_failing.preprogram_err(&[OP_WRITE_EN], err_spi);
+    spi_failing.preprogram_tx(&[OP_WRITE_DI]);
 
     assert_eq!(spi_failing.sec().unlock_password(&[0; 8]), Err(err_spi));
+    assert_eq!(spi_failing.sec().spb_program(0x1000), Err(err_spi));
+    assert_eq!(spi_failing.sec().spb_erase_all(), Err(err_spi));
     assert_eq!(spi_failing.sec().spb_read_lock_status(), Err(err_spi));
     assert_eq!(spi_failing.sec().read_lock_register(), Err(err_spi));
+    assert_eq!(spi_failing.sec().clear_all_dpb(), Err(err_spi));
 
     let err_ready = ErrorCode::new_const(0xBEEF);
     let ready_failing = FakeFlash::new(FlashVendor::Macronix);
+    let preprogram_fail_wait = |f: &FakeFlash, cmd: &[u8]| {
+        f.preprogram_tx(&[OP_WRITE_EN]);
+        f.preprogram_tx(cmd);
+        f.preprogram_err(&[OP_RDSR], err_ready);
+    };
+
     let mut passulk_zero = vec![OP_PASSULK];
     passulk_zero.extend_from_slice(&[0; 8]);
     ready_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
     ready_failing.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
-    ready_failing.preprogram_tx(&[OP_WRITE_EN]);
-    ready_failing.preprogram_tx(&passulk_zero);
-    ready_failing.preprogram_err(&[OP_RDSR], err_ready);
+    preprogram_fail_wait(&ready_failing, &passulk_zero);
+    ready_failing.preprogram_tx(&[OP_WRITE_DI]);
+
+    ready_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    preprogram_fail_wait(&ready_failing, &[OP_WRSPB, 0x00, 0x00, 0x10, 0x00]);
+    ready_failing.preprogram_tx(&[OP_WRITE_DI]);
+    ready_failing.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    preprogram_fail_wait(&ready_failing, &[OP_ESSPB]);
     ready_failing.preprogram_tx(&[OP_WRITE_DI]);
 
     assert_eq!(ready_failing.sec().unlock_password(&[0; 8]), Err(err_ready));
+    assert_eq!(ready_failing.sec().spb_program(0x1000), Err(err_ready));
+    assert_eq!(ready_failing.sec().spb_erase_all(), Err(err_ready));
+}
+
+#[test]
+fn test_flash_security_u32_address_serialization() {
+    let dummy = FakeFlash::new(FlashVendor::Macronix);
+    dummy.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    dummy.preprogram_wren_cmd(&[OP_WRSPB, 0x12, 0x34, 0x56, 0x78]);
+
+    assert_eq!(dummy.sec().spb_program(0x1234_5678), Ok(()));
+    assert_eq!(
+        dummy.frame_for(OP_WRSPB),
+        Some(vec![OP_WRSPB, 0x12, 0x34, 0x56, 0x78])
+    );
 }
 
 #[test]
@@ -81,11 +119,18 @@ fn test_password_and_lock_register_frame_encoding() {
 }
 
 #[test]
-fn test_is_asp_mode() {
+fn test_is_asp_mode_and_clear_all_dpb() {
     let mx = FakeFlash::new(FlashVendor::Macronix);
     mx.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    mx.preprogram_rx(&[OP_RDSCUR], &[0x00]);
     assert_eq!(mx.sec().is_asp_mode(), Ok(false));
+    assert_eq!(mx.sec().clear_all_dpb(), Ok(()));
+    assert!(!mx.opcodes().contains(&OP_GBULK));
 
     mx.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx.preprogram_wren_cmd(&[OP_GBULK]);
     assert_eq!(mx.sec().is_asp_mode(), Ok(true));
+    assert_eq!(mx.sec().clear_all_dpb(), Ok(()));
+    assert!(mx.opcodes().contains(&OP_GBULK));
 }

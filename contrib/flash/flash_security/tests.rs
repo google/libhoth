@@ -15,3 +15,4 @@
 mod driver_test;
 pub(crate) mod mocks;
 mod password_test;
+mod protection_test;

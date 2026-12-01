@@ -20,11 +20,14 @@ use crate::macronix::OP_RDSCUR;
 use crate::macronix::SecurityRegister;
 use crate::registers::LOCK_REG_PSTMLB;
 use crate::registers::LOCK_REG_PWDMLB;
+use crate::registers::OP_ESSPB;
+use crate::registers::OP_GBULK;
 use crate::registers::OP_PASSULK;
 use crate::registers::OP_RDLR;
 use crate::registers::OP_RDSPBLK;
 use crate::registers::OP_WRITE_DI;
 use crate::registers::OP_WRITE_EN;
+use crate::registers::OP_WRSPB;
 use crate::registers::SPB_LOCK_STATUS_UNLOCKED;
 use mutask_spi::SpiHost;
 use mutask_types::error::ErrorCode;
@@ -64,6 +67,19 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
         self.transfer_req_resp(&[OP_WRITE_DI], &mut [])
     }
 
+    /// Executes `WREN`, sends `frame`, and waits for `WIP` clearance, disarming `WEL` on error.
+    pub(crate) fn wren_cmd_wait(&self, frame: &[u8]) -> Result<(), E> {
+        let res = self
+            .write_enable()
+            .and_then(|()| self.transfer_req_resp(frame, &mut []))
+            .and_then(|()| self.wait_for_busy_to_clear());
+        if let Err(e) = res {
+            let _ = self.write_disable();
+            return Err(e);
+        }
+        Ok(())
+    }
+
     pub(crate) fn require_asp_mode(&self) -> Result<(), E> {
         if self.is_asp_mode()? {
             Ok(())
@@ -85,6 +101,18 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
                 let mut scur = [0u8; 1];
                 self.transfer_req_resp(&[OP_RDSCUR], &mut scur)?;
                 Ok(SecurityRegister::from(scur[0]).wpsel())
+            }
+        }
+    }
+
+    /// Clears power-on/reset volatile DPB protection (`GBULK 0x98` on Macronix) when ASP mode is active.
+    pub fn clear_all_dpb(&self) -> Result<(), E> {
+        match self.vendor {
+            FlashVendor::Macronix => {
+                if self.is_asp_mode()? {
+                    self.wren_cmd_wait(&[OP_GBULK])?;
+                }
+                Ok(())
             }
         }
     }
@@ -134,6 +162,45 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
         let mut status = [0u8; 1];
         self.transfer_req_resp(&[OP_RDSPBLK], &mut status)?;
         Ok(status[0])
+    }
+
+    /// Programs the SPB / PPB bit(s) to protect the 64-KiB block at `addr` (`WRSPB 0xE3`).
+    ///
+    /// On Macronix, the bottom (`0x0`) and top (`capacity - 64 KiB`) 64-KiB blocks have sixteen
+    /// 4-KiB sector SPBs rather than a single 64-KiB SPB, so all 16 sub-sectors are programmed.
+    pub fn spb_program(&self, addr: u32) -> Result<(), E> {
+        const BLOCK_SIZE: u32 = 64 * 1024;
+        const SECTOR_SIZE: u32 = 4 * 1024;
+
+        self.require_asp_mode()?;
+        let is_split_block = match self.vendor {
+            FlashVendor::Macronix => {
+                let last_block = self
+                    .flash
+                    .config()
+                    .size
+                    .get()
+                    .saturating_sub(BLOCK_SIZE as usize);
+                addr == 0 || usize::try_from(addr).ok() == Some(last_block)
+            }
+        };
+
+        if is_split_block {
+            for offset in (0..BLOCK_SIZE).step_by(SECTOR_SIZE as usize) {
+                let [b0, b1, b2, b3] = (addr + offset).to_be_bytes();
+                self.wren_cmd_wait(&[OP_WRSPB, b0, b1, b2, b3])?;
+            }
+            Ok(())
+        } else {
+            let [b0, b1, b2, b3] = addr.to_be_bytes();
+            self.wren_cmd_wait(&[OP_WRSPB, b0, b1, b2, b3])
+        }
+    }
+
+    /// Erases all SPB / PPB bits, unprotecting all sectors (`ESSPB 0xE4`).
+    pub fn spb_erase_all(&self) -> Result<(), E> {
+        self.require_asp_mode()?;
+        self.wren_cmd_wait(&[OP_ESSPB])
     }
 
     /// Returns `Ok(true)` if `PWDMLB = 0`, `Ok(false)` if uncommitted, or an error on `PSTMLB = 0` / invalid bits.

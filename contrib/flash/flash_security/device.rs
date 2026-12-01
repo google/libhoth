@@ -62,13 +62,13 @@ impl<'a, E: From<ErrorCode>, S: SpiHost<Error = E>> TryFrom<&'a SpiFlash<S>>
 mod test {
     use super::*;
     use crate::macronix::JEDEC_ID_MX66L1G45G;
+    use crate::registers::OP_RDSR;
     use core::num::NonZero;
     use mutask_flash_spi::SfCmd;
     use mutask_flash_spi::SpiFlashConfig;
     use mutask_spi_fake::FakeSpiHost;
     use mutask_types::error::FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE;
 
-    const OP_RDSR: u8 = 0x05;
     const OP_READ_JEDEC_ID: u8 = 0x9F;
 
     fn test_spi_flash_config() -> SpiFlashConfig {
@@ -83,7 +83,7 @@ mod test {
     }
 
     #[test]
-    fn test_try_new_probing() {
+    fn test_try_new() {
         let known_spi = FakeSpiHost::new();
         known_spi.preprogram_data_response((&[OP_RDSR]).into(), (&[0x00]).into());
         known_spi
