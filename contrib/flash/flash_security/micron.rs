@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Micron (`0x20`, `MT25QL256`): Extended Device ID `MT25Q` vs. `N25Q` check and [`FlagStatusRegister`].
+//! Micron (`0x20`, `MT25QL256` / `MT25QL01G`): Extended Device ID `MT25Q` vs. `N25Q` check and [`FlagStatusRegister`].
 
 use bitfield_struct::bitfield;
 use zerocopy::FromBytes;
@@ -25,8 +25,11 @@ pub(crate) const JEDEC_MFG_ID_MICRON: u8 = 0x20;
 /// Micron `READ ID` (`9Fh` byte 1) memory type for 3V Multiple I/O SPI (`MT25QL` / `N25Q`, Table 17).
 pub(crate) const MEM_TYPE_MT25QL_3V: u8 = 0xBA;
 
-/// Micron `READ ID` (`9Fh` byte 2) capacity code for 256 Mb (`0x19`, Table 17).
+/// Micron `READ ID` (`9Fh` byte 2) capacity code for 256 Mb (`0x19`, MT25QL256 Table 17).
 pub(crate) const CAPACITY_256MBIT_MICRON: u8 = 0x19;
+
+/// Micron `READ ID` (`9Fh` byte 2) capacity code for 1 Gb (`0x21`, MT25QL01G Table 17).
+pub(crate) const CAPACITY_1GBIT_MICRON: u8 = 0x21;
 
 /// 3-byte JEDEC ID (`9Fh`) for 3V 256 Mb Micron `MT25QL256` / `N25Q256` (generation checked by [`supports_asp`]).
 pub(crate) const JEDEC_ID_MT25QL256: [u8; 3] = [
@@ -35,16 +38,27 @@ pub(crate) const JEDEC_ID_MT25QL256: [u8; 3] = [
     CAPACITY_256MBIT_MICRON,
 ];
 
+/// 3-byte JEDEC ID (`9Fh`) for 3V 1 Gb Micron `MT25QL01G` / `N25Q00` (generation checked by [`supports_asp`]).
+///
+/// `MT25QL01GBBB` is a stacked dual-die package (2x512 Mb behind one `S#`): non-addressed ASP
+/// commands (`RDLR`/`WRLR`, `RDPASS`/`WRPASS`/`PASSULK`, `SPBLK`/`RDSPBLK`, `ESSPB`) apply
+/// package-wide, `WRSPB` uses 4-byte addressing (`EN4B`) to select either die directly, and
+/// `RDSR.WIP` polls across both dies.
+pub(crate) const JEDEC_ID_MT25QL01G: [u8; 3] = [
+    JEDEC_MFG_ID_MICRON,
+    MEM_TYPE_MT25QL_3V,
+    CAPACITY_1GBIT_MICRON,
+];
+
 /// Micron Extended Device ID (`9Fh` byte 4) bit 6 (`1` = 2nd-gen `MT25Q` with ASP, `0` = 1st-gen `N25Q`, Table 18).
 pub(crate) const EDID_2ND_GEN_MASK_MICRON: u8 = 1 << 6;
 
-/// Returns whether a 5-byte Micron `READ ID` (`9Fh`) identifies an ASP-capable 2nd-generation `MT25QL256`.
+/// Returns whether a 5-byte Micron `READ ID` (`9Fh`) identifies a verified ASP-capable 2nd-generation `MT25QL` part.
 #[must_use]
 pub(crate) const fn supports_asp(read_id: &[u8; 5]) -> bool {
-    read_id[0] == JEDEC_ID_MT25QL256[0]
-        && read_id[1] == JEDEC_ID_MT25QL256[1]
-        && read_id[2] == JEDEC_ID_MT25QL256[2]
-        && (read_id[4] & EDID_2ND_GEN_MASK_MICRON) != 0
+    let jedec_id = [read_id[0], read_id[1], read_id[2]];
+    let is_verified_mt25ql = matches!(jedec_id, JEDEC_ID_MT25QL256 | JEDEC_ID_MT25QL01G);
+    is_verified_mt25ql && (read_id[4] & EDID_2ND_GEN_MASK_MICRON) != 0
 }
 
 /// Read Flag Status Register (`RDFSR 0x70`) and Clear Flag Status Register (`CLFSR 0x50`, MT25QL256 Table 20).
@@ -111,11 +125,26 @@ mod test {
             0x10,
             0x44,
         ]));
-        // 1st-gen N25Q256 (3V) with EDID bit 6 = 0 must be rejected (N25Q256A Table 21 & Table 22, p. 38).
+        // 2nd-gen MT25QL01G (3V, 1 Gb) with EDID bit 6 (`0x40`) set must be accepted.
+        assert!(supports_asp(&[
+            JEDEC_MFG_ID_MICRON,
+            MEM_TYPE_MT25QL_3V,
+            CAPACITY_1GBIT_MICRON,
+            0x10,
+            0x44,
+        ]));
+        // 1st-gen N25Q256 / N25Q00 (3V) with EDID bit 6 = 0 must be rejected.
         assert!(!supports_asp(&[
             JEDEC_MFG_ID_MICRON,
             MEM_TYPE_MT25QL_3V,
             CAPACITY_256MBIT_MICRON,
+            0x10,
+            0x00,
+        ]));
+        assert!(!supports_asp(&[
+            JEDEC_MFG_ID_MICRON,
+            MEM_TYPE_MT25QL_3V,
+            CAPACITY_1GBIT_MICRON,
             0x10,
             0x00,
         ]));
