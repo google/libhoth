@@ -14,8 +14,10 @@
 
 #include "mauv.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "protocol/host_cmd.h"
 
@@ -62,9 +64,23 @@ libhoth_error libhoth_fetch_mauv(struct libhoth_device* dev, uint8_t state,
   return HOTH_SUCCESS;
 }
 
+static bool is_signed_mauv_record(const void* record, size_t record_size) {
+  return record_size >= 4 && memcmp(record, MAUV_SIGNED_RECORD_MAGIC, 4) == 0;
+}
+
 libhoth_error libhoth_update_mauv(struct libhoth_device* dev,
                                   const void* record, size_t record_size) {
-  if (record_size > MAUV_MAX_RECORD_SIZE) {
+  if (dev == NULL || record == NULL) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_INVALID_PARAMETER);
+  }
+
+  if (is_signed_mauv_record(record, record_size)) {
+    if (record_size % 4 != 0 || record_size > MAUV_SIGNED_RECORD_MAX_SIZE) {
+      return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                   LIBHOTH_ERR_INVALID_PARAMETER);
+    }
+  } else if (record_size > MAUV_MAX_RECORD_SIZE) {
     return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
                                  LIBHOTH_ERR_INVALID_PARAMETER);
   }

@@ -668,6 +668,7 @@ cc_test(
     name = "mauv_test",
     srcs = ["mauv_test.cc"],
     deps = [
+        ":host_cmd",
         ":mauv",
         "//host/protocol/test:libhoth_device_mock",
         "//host/transports:libhoth_device",
