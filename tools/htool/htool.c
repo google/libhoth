@@ -2387,11 +2387,14 @@ static const struct htool_cmd CMDS[] = {
     },
     {
         .verbs = (const char*[]){"mauv", "update", NULL},
-        .desc = "Update MAUV using a signed MAUV record file.",
+        .desc = "Update MAUV using a signed MAUV record file. For a signed "
+                "OpenTitan record (\"MVSD\"), the RoT resets and ROM_EXT "
+                "applies the new floor.",
         .params =
             (const struct htool_param[]){
                 {HTOOL_POSITIONAL, .name = "record-file",
-                 .desc = "A signed MAUV record file."},
+                 .desc = "A signed MAUV record file (up to 6136 bytes for "
+                         "\"MVSD\", 1016 bytes otherwise)."},
                 {}},
         .func = htool_mauv_update,
     },

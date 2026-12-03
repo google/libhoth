@@ -16,6 +16,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,11 +82,6 @@ int htool_mauv_effective(const struct htool_invocation* inv) {
 }
 
 int htool_mauv_update(const struct htool_invocation* inv) {
-  struct libhoth_device* dev = htool_libhoth_device();
-  if (!dev) {
-    return -1;
-  }
-
   const char* record_file;
   if (htool_get_param_string(inv, "record-file", &record_file)) {
     return -1;
@@ -105,10 +101,10 @@ int htool_mauv_update(const struct htool_invocation* inv) {
     return -1;
   }
 
-  if (statbuf.st_size > MAUV_MAX_RECORD_SIZE) {
+  if (statbuf.st_size > LIBHOTH_MAX_MAILBOX_SIZE) {
     fprintf(stderr,
-            "Error: MAUV record file is too large (%ld bytes, max %d)\n",
-            statbuf.st_size, MAUV_MAX_RECORD_SIZE);
+            "Error: MAUV record file is too large (%lld bytes, max %d)\n",
+            (long long)statbuf.st_size, LIBHOTH_MAX_MAILBOX_SIZE);
     close(fd);
     return -1;
   }
@@ -129,6 +125,15 @@ int htool_mauv_update(const struct htool_invocation* inv) {
   }
   close(fd);
 
+  struct libhoth_device* dev = htool_libhoth_device();
+  if (!dev) {
+    free(record_data);
+    return -1;
+  }
+
+  const bool is_signed_record =
+      bytes_read >= 4 && memcmp(record_data, MAUV_SIGNED_RECORD_MAGIC, 4) == 0;
+
   printf("Sending MAUV update record (%zd bytes)...\n", bytes_read);
   libhoth_error err = libhoth_update_mauv(dev, record_data, bytes_read);
   free(record_data);
@@ -138,6 +143,13 @@ int htool_mauv_update(const struct htool_invocation* inv) {
     return -1;
   }
 
-  printf("MAUV update successful!\n");
+  printf("MAUV update record accepted.\n");
+  if (is_signed_record) {
+    // The firmware only checked the record. ROM_EXT raises the floor after
+    // the reset and makes the final decision.
+    printf(
+        "The RoT will reset so ROM_EXT can apply the new floor. Check the "
+        "result after it reboots.\n");
+  }
   return 0;
 }
