@@ -834,6 +834,244 @@ libhoth_error libhoth_payload_update_erase_static_fd(
   return HOTH_SUCCESS;
 }
 
+static bool pread_full(int fd, uint8_t* buf, size_t len, uint32_t offset) {
+  size_t done = 0;
+  while (done < len) {
+    ssize_t n = pread(fd, buf + done, len - done, (off_t)(offset + done));
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return false;
+    }
+    if (n == 0) {
+      errno = EIO;
+      return false;
+    }
+    done += (size_t)n;
+  }
+  return true;
+}
+
+static libhoth_error write_buffer_spans(
+    struct libhoth_device* dev, uint32_t base_offset, const uint8_t* data,
+    size_t len, uint32_t max_chunk_size, uint32_t write_align,
+    struct libhoth_payload_stage_stats* stats) {
+  uint8_t
+      packet_buf[sizeof(struct payload_update_packet) + LIBHOTH_MAILBOX_SIZE];
+  uint64_t t0 = monotonic_ms();
+  size_t pos = 0;
+
+  while (pos < len) {
+    size_t skip_start = pos;
+    while (pos < len && data[pos] == 0xFF) {
+      pos++;
+    }
+    stats->skipped_ff_bytes += (pos - skip_start);
+    if (pos >= len) {
+      break;
+    }
+
+    size_t chunk_len = len - pos;
+    if (chunk_len > max_chunk_size) {
+      chunk_len = max_chunk_size;
+    }
+
+    // Align chunk end down to write_align boundary when continuing a dense run
+    // so subsequent packets start aligned to the RoT's 64-byte SPI write
+    // buffer without splitting a write across packet boundaries.
+    if (write_align > 1 && pos + chunk_len < len) {
+      uint32_t abs_end = base_offset + (uint32_t)(pos + chunk_len);
+      uint32_t rem_align = abs_end % write_align;
+      if (rem_align != 0 && chunk_len > rem_align) {
+        chunk_len -= rem_align;
+      }
+    }
+
+    size_t trimmed_len = chunk_len;
+    while (trimmed_len > 0 && data[pos + trimmed_len - 1] == 0xFF) {
+      trimmed_len--;
+    }
+    stats->skipped_ff_bytes += (chunk_len - trimmed_len);
+
+    if (trimmed_len > 0) {
+      struct payload_update_packet req = {
+          .offset = base_offset + (uint32_t)pos,
+          .len = (uint32_t)trimmed_len,
+          .type = PAYLOAD_UPDATE_CONTINUE,
+      };
+      memcpy(packet_buf, &req, sizeof(req));
+      memcpy(packet_buf + sizeof(req), data + pos, trimmed_len);
+      libhoth_error ret = libhoth_hostcmd_exec(
+          dev, HOTH_CMD_BOARD_SPECIFIC_BASE + HOTH_PRV_CMD_HOTH_PAYLOAD_UPDATE,
+          0, packet_buf, sizeof(req) + trimmed_len, NULL, 0, NULL);
+      if (ret != HOTH_SUCCESS) {
+        stats->write_ms += monotonic_ms() - t0;
+        return ret;
+      }
+      stats->write_rpcs++;
+      stats->written_bytes += trimmed_len;
+    }
+    pos += chunk_len;
+  }
+
+  stats->write_ms += monotonic_ms() - t0;
+  return HOTH_SUCCESS;
+}
+
+libhoth_error libhoth_payload_update_stage_fd(
+    struct libhoth_device* dev, int fd, size_t image_size,
+    const struct libhoth_payload_stage_options* options,
+    struct libhoth_payload_stage_stats* stats_out) {
+  struct libhoth_payload_stage_stats local_stats;
+  struct libhoth_payload_stage_stats* stats =
+      stats_out != NULL ? stats_out : &local_stats;
+  memset(stats, 0, sizeof(*stats));
+  stats->image_size = image_size;
+
+  if (fd < 0 || image_size == 0 || image_size > UINT32_MAX) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_INVALID_PARAMETER);
+  }
+
+  struct libhoth_payload_stage_options opts;
+  if (options != NULL) {
+    opts = *options;
+  } else {
+    memset(&opts, 0, sizeof(opts));
+    opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_STATIC;
+    opts.write_mode = LIBHOTH_PAYLOAD_WRITE_BLIND;
+    opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_AUTO;
+  }
+
+  const uint32_t max_payload_chunk =
+      (uint32_t)(LIBHOTH_MAILBOX_SIZE - sizeof(struct hoth_host_request) -
+                 sizeof(struct payload_update_packet));
+  uint32_t erase_chunk = opts.erase_chunk_size
+                             ? opts.erase_chunk_size
+                             : LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT;
+  uint32_t write_chunk = opts.write_chunk_size
+                             ? opts.write_chunk_size
+                             : LIBHOTH_PAYLOAD_WRITE_CHUNK_DEFAULT;
+  if (write_chunk > max_payload_chunk) {
+    write_chunk = max_payload_chunk;
+  }
+  uint32_t write_align =
+      opts.write_align ? opts.write_align : LIBHOTH_PAYLOAD_WRITE_ALIGN_DEFAULT;
+
+  if (!opts.binary_file && (image_size % kSectorErase) != 0) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_IMAGE_NOT_SECTOR_ALIGNED);
+  }
+
+  uint64_t t_total = monotonic_ms();
+  uint64_t t_plan = t_total;
+
+  // Determine target ranges to erase/write.
+  struct libhoth_payload_range ranges[PAYLOAD_INFO_ALL_MAX_REGIONS];
+  size_t num_ranges = 0;
+
+  if (opts.erase_mode == LIBHOTH_PAYLOAD_ERASE_STATIC && !opts.binary_file) {
+    bool fallback_full = false;
+    libhoth_error err = plan_static_ranges_guarded(
+        dev, fd, image_size, ranges, PAYLOAD_INFO_ALL_MAX_REGIONS, &num_ranges,
+        stats, &fallback_full);
+    if (err != HOTH_SUCCESS) {
+      stats->plan_ms = monotonic_ms() - t_plan;
+      stats->total_ms = monotonic_ms() - t_total;
+      return err;
+    }
+    if (fallback_full) {
+      stats->used_full_erase_fallback = 1;
+      ranges[0].offset = 0;
+      ranges[0].len = (uint32_t)image_size;
+      num_ranges = 1;
+    }
+  } else {
+    if (!opts.binary_file) {
+      struct payload_info_all info_all;
+      if (!libhoth_payload_info_all_fd(fd, image_size, &info_all)) {
+        fprintf(stderr, "Not a valid Titan image.\n");
+        stats->plan_ms = monotonic_ms() - t_plan;
+        stats->total_ms = monotonic_ms() - t_total;
+        return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                     LIBHOTH_ERR_BAD_IMAGE);
+      }
+    }
+    ranges[0].offset = 0;
+    ranges[0].len = (uint32_t)image_size;
+    num_ranges = 1;
+  }
+  stats->plan_ms = monotonic_ms() - t_plan;
+
+  if (opts.erase_mode != LIBHOTH_PAYLOAD_ERASE_SKIP) {
+    for (size_t i = 0; i < num_ranges; ++i) {
+      uint32_t erase_len = ranges[i].len;
+      if (opts.binary_file && (erase_len % kSectorErase) != 0) {
+        uint32_t pad =
+            (uint32_t)kSectorErase - (erase_len % (uint32_t)kSectorErase);
+        if (erase_len > UINT32_MAX - pad) {
+          stats->total_ms = monotonic_ms() - t_total;
+          return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC,
+                                       HOTH_HOST_SPACE_LIBHOTH,
+                                       LIBHOTH_ERR_INVALID_PARAMETER);
+        }
+        erase_len += pad;
+      }
+      libhoth_error err = erase_range_counted(dev, ranges[i].offset, erase_len,
+                                              erase_chunk, stats);
+      if (err != HOTH_SUCCESS) {
+        stats->total_ms = monotonic_ms() - t_total;
+        return err;
+      }
+    }
+  }
+
+  uint8_t buf[65536];
+  for (size_t i = 0; i < num_ranges; ++i) {
+    uint32_t done = 0;
+    while (done < ranges[i].len) {
+      uint32_t chunk = ranges[i].len - done;
+      if (chunk > sizeof(buf)) {
+        chunk = sizeof(buf);
+      }
+      if (!pread_full(fd, buf, chunk, ranges[i].offset + done)) {
+        stats->total_ms = monotonic_ms() - t_total;
+        return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX,
+                                     errno ? errno : EIO);
+      }
+      libhoth_error err =
+          write_buffer_spans(dev, ranges[i].offset + done, buf, chunk,
+                             write_chunk, write_align, stats);
+      if (err != HOTH_SUCCESS) {
+        stats->total_ms = monotonic_ms() - t_total;
+        return err;
+      }
+      done += chunk;
+    }
+  }
+
+  if (!opts.binary_file && opts.verify_mode != LIBHOTH_PAYLOAD_VERIFY_NONE) {
+    uint64_t tv0 = monotonic_ms();
+    libhoth_error v_err = HOTH_SUCCESS;
+    if (opts.verify_mode == LIBHOTH_PAYLOAD_VERIFY_DESCRIPTOR) {
+      v_err = libhoth_payload_update_verify_descriptor(dev);
+    } else if (opts.verify_mode == LIBHOTH_PAYLOAD_VERIFY_FULL) {
+      v_err = libhoth_payload_update_verify(dev);
+    } else {
+      v_err = libhoth_payload_update_verify_auto(dev, NULL);
+    }
+    stats->verify_ms = monotonic_ms() - tv0;
+    if (v_err != HOTH_SUCCESS) {
+      stats->total_ms = monotonic_ms() - t_total;
+      return v_err;
+    }
+  }
+
+  stats->total_ms = monotonic_ms() - t_total;
+  return HOTH_SUCCESS;
+}
+
 libhoth_error libhoth_payload_update_confirm_enable(struct libhoth_device* dev,
                                                     bool enable,
                                                     uint32_t timeout_seconds) {

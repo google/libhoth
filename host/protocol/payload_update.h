@@ -184,23 +184,61 @@ libhoth_error libhoth_payload_update_erase_chunked(struct libhoth_device* dev,
 #define HOTH_RES_PAYLOAD_UPDATE_CONFIRM_NO_PENDING_PAYLOAD 0xD004
 
 #define LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT (2u * 1024u * 1024u)
+#define LIBHOTH_PAYLOAD_WRITE_CHUNK_DEFAULT 960u
+#define LIBHOTH_PAYLOAD_WRITE_ALIGN_DEFAULT 64u
+
+enum libhoth_payload_erase_mode {
+  LIBHOTH_PAYLOAD_ERASE_FULL = 0,
+  LIBHOTH_PAYLOAD_ERASE_STATIC = 1,
+  LIBHOTH_PAYLOAD_ERASE_SKIP = 2,
+};
+
+enum libhoth_payload_write_mode {
+  LIBHOTH_PAYLOAD_WRITE_BLIND = 0,
+};
+
+enum libhoth_payload_verify_mode {
+  LIBHOTH_PAYLOAD_VERIFY_AUTO = 0,
+  LIBHOTH_PAYLOAD_VERIFY_DESCRIPTOR = 1,
+  LIBHOTH_PAYLOAD_VERIFY_FULL = 2,
+  LIBHOTH_PAYLOAD_VERIFY_NONE = 3,
+};
+
+struct libhoth_payload_stage_options {
+  enum libhoth_payload_erase_mode erase_mode;
+  enum libhoth_payload_write_mode write_mode;
+  enum libhoth_payload_verify_mode verify_mode;
+  uint32_t erase_chunk_size;
+  uint32_t write_chunk_size;
+  uint32_t write_align;
+  bool binary_file;
+};
 
 struct libhoth_payload_stage_stats {
   uint64_t image_size;
   uint64_t partition_size;
   uint64_t erased_bytes;
+  uint64_t written_bytes;
+  uint64_t skipped_ff_bytes;
   uint32_t erase_rpcs;
+  uint32_t write_rpcs;
   uint32_t erase_blocks_64k;
   uint32_t erase_sectors_4k;
   uint32_t used_full_erase_fallback;
   uint64_t plan_ms;
   uint64_t erase_ms;
+  uint64_t write_ms;
+  uint64_t verify_ms;
   uint64_t total_ms;
 };
 
 libhoth_error libhoth_payload_update_erase_static_fd(
     struct libhoth_device* dev, int fd, size_t image_size,
     uint32_t max_erase_chunk, struct libhoth_payload_stage_stats* stats_out);
+libhoth_error libhoth_payload_update_stage_fd(
+    struct libhoth_device* dev, int fd, size_t image_size,
+    const struct libhoth_payload_stage_options* options,
+    struct libhoth_payload_stage_stats* stats_out);
 libhoth_error libhoth_payload_update_activate(
     struct libhoth_device* dev, uint8_t half,
     uint8_t* pld_needs_reinitialization);

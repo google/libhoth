@@ -1172,3 +1172,81 @@ TEST_F(LibHothTest, payload_erase_static_falls_back_on_stale_descriptor) {
   EXPECT_EQ(stats.erased_bytes, kSize);
   EXPECT_EQ(flash.mem[3 * kBlockErase], 0xFF);
 }
+
+TEST_F(LibHothTest, payload_stage_static_blind_and_no_finalize) {
+  constexpr size_t kSize = 4 * kBlockErase;  // 256 KiB
+  auto img = MakeTestCr51Image(kSize, 0x5A);
+  int fd = WriteTempImage(img);
+  ASSERT_GE(fd, 0);
+
+  FakeStagingFlash flash(kSize, 0xCC);
+  EXPECT_CALL(mock_, send)
+      .WillRepeatedly(
+          [&flash](struct libhoth_device*, const void* req, size_t len) {
+            return flash.HandleSend(req, len);
+          });
+  EXPECT_CALL(mock_, receive)
+      .WillRepeatedly([&flash](struct libhoth_device*, void* resp,
+                               size_t max_len, size_t* actual, int) {
+        return flash.HandleReceive(resp, max_len, actual);
+      });
+
+  struct libhoth_payload_stage_options opts = {};
+  opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_STATIC;
+  opts.write_mode = LIBHOTH_PAYLOAD_WRITE_BLIND;
+  opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_AUTO;
+  struct libhoth_payload_stage_stats stats = {};
+
+  EXPECT_EQ(libhoth_payload_update_stage_fd(&hoth_dev_, fd, img.size(), &opts,
+                                            &stats),
+            HOTH_SUCCESS);
+  close(fd);
+
+  // Only static [0..128 KiB) should have been erased (not rwfs [128K..256K)).
+  EXPECT_EQ(stats.used_full_erase_fallback, 0u);
+  EXPECT_EQ(stats.erased_bytes, 2 * kBlockErase);
+  EXPECT_FALSE(flash.finalize_called);
+  EXPECT_TRUE(flash.verify_desc_called);
+  EXPECT_EQ(std::memcmp(flash.mem.data(), img.data(), 2 * kBlockErase), 0);
+  // Non-static rwfs untouched (still 0xCC).
+  EXPECT_EQ(flash.mem[2 * kBlockErase], 0xCC);
+}
+
+TEST_F(LibHothTest, payload_stage_static_falls_back_on_stale_descriptor) {
+  constexpr size_t kSize = 4 * kBlockErase;
+  auto img = MakeTestCr51Image(kSize, 0x33);
+  int fd = WriteTempImage(img);
+  ASSERT_GE(fd, 0);
+
+  FakeStagingFlash flash(kSize, 0xCC);
+  // Pretend staging flash has a stale descriptor at 0x30000 (inside rwfs).
+  flash.ps.region_state[1].validation_state = PAYLOAD_DESCRIPTOR_VALID;
+  flash.ps.region_state[1].failure_reason = PAYLOAD_VALIDATION_SUCCESS;
+  flash.ps.region_state[1].descriptor_offset = 3 * kBlockErase;
+
+  EXPECT_CALL(mock_, send)
+      .WillRepeatedly(
+          [&flash](struct libhoth_device*, const void* req, size_t len) {
+            return flash.HandleSend(req, len);
+          });
+  EXPECT_CALL(mock_, receive)
+      .WillRepeatedly([&flash](struct libhoth_device*, void* resp,
+                               size_t max_len, size_t* actual, int) {
+        return flash.HandleReceive(resp, max_len, actual);
+      });
+
+  struct libhoth_payload_stage_options opts = {};
+  opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_STATIC;
+  opts.write_mode = LIBHOTH_PAYLOAD_WRITE_BLIND;
+  opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_NONE;
+  struct libhoth_payload_stage_stats stats = {};
+
+  EXPECT_EQ(libhoth_payload_update_stage_fd(&hoth_dev_, fd, img.size(), &opts,
+                                            &stats),
+            HOTH_SUCCESS);
+  close(fd);
+
+  EXPECT_EQ(stats.used_full_erase_fallback, 1u);
+  EXPECT_EQ(stats.erased_bytes, kSize);
+  EXPECT_EQ(flash.mem[3 * kBlockErase], 0xFF);
+}
