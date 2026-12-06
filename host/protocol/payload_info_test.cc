@@ -17,10 +17,13 @@
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <string>
 #include <vector>
 
 #include "payload_info.h"
@@ -554,4 +557,90 @@ TEST(PayloadTargetWatchdogTest, NoDescriptor) {
 
   struct target_watchdog_config config;
   EXPECT_EQ(ReadTargetWatchdog(bytes, &config), IMAGE_BLOB_NO_DESCRIPTOR);
+}
+
+TEST(PayloadStaticRangesTest, ValidateAndGetStaticRanges) {
+  // Build a 192 KiB image:
+  //   Region 0: [0x00000, 0x10000) STATIC (64 KiB)
+  //   Region 1: [0x10000, 0x20000) descriptor STATIC (64 KiB)
+  //   Region 2: [0x20000, 0x30000) rwfs non-STATIC (64 KiB, all 0xFF)
+  constexpr size_t kImgSize = 3 * TITAN_IMAGE_DESCRIPTOR_ALIGNMENT;
+  std::vector<uint8_t> img(kImgSize, 0xFF);
+  img[0] = 0xAA;
+
+  struct image_descriptor descr = {};
+  descr.descriptor_magic = TITAN_IMAGE_DESCRIPTOR_MAGIC;
+  descr.descriptor_major = 1;
+  descr.descriptor_offset = TITAN_IMAGE_DESCRIPTOR_ALIGNMENT;
+  descr.descriptor_area_size = 4096;
+  descr.hash_type = HASH_SHA2_256;
+  descr.region_count = 3;
+  descr.image_size = kImgSize;
+  std::memcpy(img.data() + TITAN_IMAGE_DESCRIPTOR_ALIGNMENT, &descr,
+              sizeof(descr));
+
+  struct image_region regions[3] = {};
+  regions[0].region_offset = 0x0;
+  regions[0].region_size = TITAN_IMAGE_DESCRIPTOR_ALIGNMENT;
+  regions[0].region_attributes = IMAGE_REGION_STATIC;
+  regions[1].region_offset = TITAN_IMAGE_DESCRIPTOR_ALIGNMENT;
+  regions[1].region_size = TITAN_IMAGE_DESCRIPTOR_ALIGNMENT;
+  regions[1].region_attributes = IMAGE_REGION_STATIC;
+  regions[2].region_offset = 2 * TITAN_IMAGE_DESCRIPTOR_ALIGNMENT;
+  regions[2].region_size = TITAN_IMAGE_DESCRIPTOR_ALIGNMENT;
+  regions[2].region_attributes = IMAGE_REGION_PERSISTENT;
+  std::memcpy(img.data() + TITAN_IMAGE_DESCRIPTOR_ALIGNMENT + sizeof(descr),
+              regions, sizeof(regions));
+
+  struct payload_info_all info_all = {};
+  ASSERT_TRUE(libhoth_payload_info_all(img.data(), img.size(), &info_all));
+  EXPECT_EQ(info_all.descriptor_offset, TITAN_IMAGE_DESCRIPTOR_ALIGNMENT);
+  EXPECT_TRUE(libhoth_payload_validate_layout(&info_all, img.size()));
+
+  // Non-static rwfs (and write-protected-only empty regions) that are all 0xFF
+  // are skipped -> merged range is [0, 128 KiB).
+  info_all.regions[2].region_attributes = IMAGE_REGION_WRITE_PROTECTED;
+  struct libhoth_payload_range ranges[8] = {};
+  size_t num_ranges = 0;
+  ASSERT_TRUE(libhoth_payload_get_static_ranges(
+      img.data(), img.size(), &info_all, ranges, 8, &num_ranges));
+  ASSERT_EQ(num_ranges, 1u);
+  EXPECT_EQ(ranges[0].offset, 0u);
+  EXPECT_EQ(ranges[0].len, 2 * TITAN_IMAGE_DESCRIPTOR_ALIGNMENT);
+  info_all.regions[2].region_attributes = IMAGE_REGION_PERSISTENT;
+  ASSERT_TRUE(libhoth_payload_get_static_ranges(
+      img.data(), img.size(), &info_all, ranges, 8, &num_ranges));
+  ASSERT_EQ(num_ranges, 1u);
+  EXPECT_EQ(ranges[0].offset, 0u);
+  EXPECT_EQ(ranges[0].len, 2 * TITAN_IMAGE_DESCRIPTOR_ALIGNMENT);
+  EXPECT_TRUE(libhoth_payload_offset_in_ranges(TITAN_IMAGE_DESCRIPTOR_ALIGNMENT,
+                                               ranges, num_ranges));
+  EXPECT_FALSE(libhoth_payload_offset_in_ranges(
+      2 * TITAN_IMAGE_DESCRIPTOR_ALIGNMENT, ranges, num_ranges));
+
+  // Add a non-0xFF byte in rwfs -> entire 192 KiB range is included.
+  img[2 * TITAN_IMAGE_DESCRIPTOR_ALIGNMENT + 123] = 0x55;
+  ASSERT_TRUE(libhoth_payload_get_static_ranges(
+      img.data(), img.size(), &info_all, ranges, 8, &num_ranges));
+  ASSERT_EQ(num_ranges, 1u);
+  EXPECT_EQ(ranges[0].offset, 0u);
+  EXPECT_EQ(ranges[0].len, kImgSize);
+
+  // Also test FD-based parsing and static range planning.
+  std::string temp_path = testing::TempDir() + "/libhoth_info_fd_XXXXXX";
+  int fd = mkstemp(&temp_path[0]);
+  ASSERT_GE(fd, 0);
+  unlink(temp_path.c_str());
+  ASSERT_EQ(write(fd, img.data(), img.size()),
+            static_cast<ssize_t>(img.size()));
+
+  struct payload_info_all fd_info = {};
+  ASSERT_TRUE(libhoth_payload_info_all_fd(fd, img.size(), &fd_info));
+  EXPECT_EQ(fd_info.descriptor_offset, TITAN_IMAGE_DESCRIPTOR_ALIGNMENT);
+  size_t fd_num_ranges = 0;
+  ASSERT_TRUE(libhoth_payload_get_static_ranges_fd(fd, img.size(), &fd_info,
+                                                   ranges, 8, &fd_num_ranges));
+  EXPECT_EQ(fd_num_ranges, 1u);
+  EXPECT_EQ(ranges[0].len, kImgSize);
+  close(fd);
 }

@@ -175,7 +175,14 @@ struct payload_info_all {
   uint8_t region_count;
   uint32_t image_size;
   uint32_t blob_size;
+  uint32_t descriptor_offset;
+  uint32_t descriptor_area_size;
   struct payload_region_info regions[PAYLOAD_INFO_ALL_MAX_REGIONS];
+};
+
+struct libhoth_payload_range {
+  uint32_t offset;
+  uint32_t len;
 };
 
 // Returns a pointer to a valid image_descriptor if found inside the image,
@@ -186,6 +193,22 @@ bool libhoth_payload_info(const uint8_t* image, size_t len,
                           struct payload_info* payload_info);
 bool libhoth_payload_info_all(const uint8_t* image, size_t len,
                               struct payload_info_all* info_all);
+bool libhoth_payload_info_all_fd(int fd, size_t image_size,
+                                 struct payload_info_all* info_all);
+bool libhoth_payload_validate_layout(const struct payload_info_all* info_all,
+                                     size_t image_size);
+bool libhoth_payload_get_static_ranges(const uint8_t* image, size_t image_size,
+                                       const struct payload_info_all* info_all,
+                                       struct libhoth_payload_range* ranges_out,
+                                       size_t max_ranges,
+                                       size_t* num_ranges_out);
+bool libhoth_payload_get_static_ranges_fd(
+    int fd, size_t image_size, const struct payload_info_all* info_all,
+    struct libhoth_payload_range* ranges_out, size_t max_ranges,
+    size_t* num_ranges_out);
+bool libhoth_payload_offset_in_ranges(
+    uint32_t offset, const struct libhoth_payload_range* ranges,
+    size_t num_ranges);
 
 enum image_blob_status {
   IMAGE_BLOB_OK = 0,
