@@ -1369,10 +1369,19 @@ static const struct htool_cmd CMDS[] = {
         .verbs = (const char*[]){"payload", "activate", NULL},
         .desc = "Activate a payload side for next boot.",
         .params =
-            (const struct htool_param[]){{HTOOL_FLAG_VALUE, 's', "side",
-                                          .desc = "Side to activate (A or B)"},
-                                         {}},
+            (const struct htool_param[]){
+                {HTOOL_FLAG_VALUE, 's', "side",
+                 .desc = "Side to activate (A, B, staging, or active)"},
+                {HTOOL_FLAG_BOOL, 'p', "persistent", "true",
+                 .desc = "Persist the selected side across resets."},
+                {}},
         .func = htool_payload_activate,
+    },
+    {
+        .verbs = (const char*[]){"payload", "deactivate", NULL},
+        .desc = "Deactivate the staging side by re-activating the active side.",
+        .params = (const struct htool_param[]){{}},
+        .func = htool_payload_deactivate,
     },
     {
         .verbs = (const char*[]){"payload", "info", "all", NULL},

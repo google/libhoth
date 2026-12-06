@@ -529,8 +529,8 @@ static libhoth_error libhoth_payload_update_activate_v1(
   return HOTH_SUCCESS;
 }
 
-libhoth_error libhoth_payload_update_activate(
-    struct libhoth_device* dev, uint8_t half,
+libhoth_error libhoth_payload_update_activate_ex(
+    struct libhoth_device* dev, uint8_t half, bool make_persistent,
     uint8_t* pld_needs_reinitialization) {
   uint8_t version;
   libhoth_error status = get_payload_update_version(dev, &version);
@@ -543,7 +543,7 @@ libhoth_error libhoth_payload_update_activate(
       .header.offset = 0,
       .header.len = sizeof(struct payload_update_activate),
       .activate.half = half,
-      .activate.make_persistent = 1,
+      .activate.make_persistent = make_persistent ? 1 : 0,
   };
 
   if (version == 0) {
@@ -555,6 +555,25 @@ libhoth_error libhoth_payload_update_activate(
   }
   fprintf(stderr, "Using payload update version 1\n");
   return libhoth_payload_update_activate_v1(dev, &request,
+                                            pld_needs_reinitialization);
+}
+
+libhoth_error libhoth_payload_update_activate(
+    struct libhoth_device* dev, uint8_t half,
+    uint8_t* pld_needs_reinitialization) {
+  return libhoth_payload_update_activate_ex(dev, half, /*make_persistent=*/true,
+                                            pld_needs_reinitialization);
+}
+
+libhoth_error libhoth_payload_update_deactivate(
+    struct libhoth_device* dev, uint8_t* pld_needs_reinitialization) {
+  struct payload_update_status status = {0};
+  libhoth_error err = libhoth_payload_update_getstatus(dev, &status);
+  if (err != HOTH_SUCCESS) {
+    return err;
+  }
+  return libhoth_payload_update_activate_ex(dev, status.active_half ? 1 : 0,
+                                            /*make_persistent=*/true,
                                             pld_needs_reinitialization);
 }
 

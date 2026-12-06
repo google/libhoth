@@ -185,6 +185,11 @@ libhoth_error libhoth_payload_update_erase_chunked(struct libhoth_device* dev,
 libhoth_error libhoth_payload_update_activate(
     struct libhoth_device* dev, uint8_t half,
     uint8_t* pld_needs_reinitialization);
+libhoth_error libhoth_payload_update_activate_ex(
+    struct libhoth_device* dev, uint8_t half, bool make_persistent,
+    uint8_t* pld_needs_reinitialization);
+libhoth_error libhoth_payload_update_deactivate(
+    struct libhoth_device* dev, uint8_t* pld_needs_reinitialization);
 libhoth_error libhoth_payload_update_verify(struct libhoth_device* dev);
 libhoth_error libhoth_payload_update_verify_descriptor(
     struct libhoth_device* dev);

@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -253,7 +254,9 @@ int htool_payload_activate(const struct htool_invocation* inv) {
   }
 
   const char* side_str;
-  if (htool_get_param_string(inv, "side", &side_str)) {
+  bool persistent = true;
+  if (htool_get_param_string(inv, "side", &side_str) ||
+      htool_get_param_bool(inv, "persistent", &persistent)) {
     return -1;
   }
 
@@ -262,19 +265,51 @@ int htool_payload_activate(const struct htool_invocation* inv) {
     half = 0;
   } else if (strcasecmp(side_str, "B") == 0) {
     half = 1;
+  } else if (strcasecmp(side_str, "staging") == 0 ||
+             strcasecmp(side_str, "active") == 0) {
+    struct payload_update_status status = {0};
+    libhoth_error st_err = libhoth_payload_update_getstatus(dev, &status);
+    if (st_err != HOTH_SUCCESS) {
+      htool_report_error("payload_update getstatus", st_err);
+      return -1;
+    }
+    if (strcasecmp(side_str, "active") == 0) {
+      half = status.active_half ? 1 : 0;
+    } else {
+      half = status.active_half ? 0 : 1;
+    }
   } else {
-    fprintf(stderr, "Unknown side: %s (expected A or B)\n", side_str);
+    fprintf(stderr, "Unknown side: %s (expected A, B, staging, or active)\n",
+            side_str);
     return -1;
   }
 
   uint8_t pld_needs_reinitialization = 0;
-  libhoth_error err =
-      libhoth_payload_update_activate(dev, half, &pld_needs_reinitialization);
+  libhoth_error err = libhoth_payload_update_activate_ex(
+      dev, half, persistent, &pld_needs_reinitialization);
   if (err != HOTH_SUCCESS) {
     htool_report_error("payload_update activate", err);
     return -1;
   }
 
+  printf("PLD needs re-initialization?: %d\n", pld_needs_reinitialization);
+  return 0;
+}
+
+int htool_payload_deactivate(const struct htool_invocation* inv) {
+  (void)inv;
+  struct libhoth_device* dev = htool_libhoth_device();
+  if (!dev) {
+    return -1;
+  }
+
+  uint8_t pld_needs_reinitialization = 0;
+  libhoth_error err =
+      libhoth_payload_update_deactivate(dev, &pld_needs_reinitialization);
+  if (err != HOTH_SUCCESS) {
+    htool_report_error("payload_update deactivate", err);
+    return -1;
+  }
   printf("PLD needs re-initialization?: %d\n", pld_needs_reinitialization);
   return 0;
 }

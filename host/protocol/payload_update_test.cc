@@ -825,3 +825,40 @@ TEST_F(LibHothTest, payload_update_erase_chunked_large_chunks) {
       libhoth_payload_update_erase_chunked(&hoth_dev_, 0, kTotal, kTwoMiB),
       HOTH_SUCCESS);
 }
+
+TEST_F(LibHothTest, payload_deactivate_activates_active_half) {
+  struct payload_update_status us = {};
+  us.active_half = 1;
+  us.next_half = 0;
+  static constexpr uint32_t kVersionMask = 0x1;
+
+  {
+    InSequence s;
+    EXPECT_CALL(mock_, send(_, UsesCommand(kCmd), _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&us, sizeof(us)), Return(LIBHOTH_OK)));
+
+    EXPECT_CALL(mock_, send(_, UsesCommand(HOTH_CMD_GET_CMD_VERSIONS), _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&kVersionMask, sizeof(kVersionMask)),
+                        Return(LIBHOTH_OK)));
+
+    auto is_activate_half1 = [](const void* reqdata) {
+      const auto* req =
+          static_cast<const struct payload_update_activate_request*>(reqdata);
+      return req->header.type == PAYLOAD_UPDATE_ACTIVATE &&
+             req->activate.half == 1 && req->activate.make_persistent == 1;
+    };
+    EXPECT_CALL(mock_, send(_, UsesCommandWithData(kCmd, is_activate_half1), _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&kDummy, 0), Return(LIBHOTH_OK)));
+  }
+
+  uint8_t pld_reinit = 0xFF;
+  EXPECT_EQ(libhoth_payload_update_deactivate(&hoth_dev_, &pld_reinit),
+            HOTH_SUCCESS);
+  EXPECT_EQ(pld_reinit, 0);
+}
