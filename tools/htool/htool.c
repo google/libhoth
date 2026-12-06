@@ -1315,6 +1315,34 @@ static const struct htool_cmd CMDS[] = {
         .func = htool_payload_update,
     },
     {
+        .verbs = (const char*[]){"payload", "stage", NULL},
+        .desc = "Stage a Titan image into the inactive flash slot without "
+                "calling PAYLOAD_UPDATE_FINALIZE.",
+        .params =
+            (const struct htool_param[]){
+                {HTOOL_POSITIONAL, .name = "source-file"},
+                {HTOOL_FLAG_VALUE, 'e', "erase_mode", "static",
+                 .desc = "Erase mode: static, full, or skip."},
+                {HTOOL_FLAG_VALUE, 'w', "write_mode", "blind",
+                 .desc = "Write strategy: blind."},
+                {HTOOL_FLAG_VALUE, 'v', "verify", "auto",
+                 .desc = "Post-write verify: auto, descriptor, full, or none."},
+                {HTOOL_FLAG_VALUE, .name = "erase_chunk_size",
+                 .default_value = "2097152",
+                 .desc = "Max erase chunk size in bytes (default 2 MiB)."},
+                {HTOOL_FLAG_VALUE, .name = "write_chunk_size",
+                 .default_value = "960",
+                 .desc = "Max write chunk size in bytes (default 960)."},
+                {HTOOL_FLAG_VALUE, .name = "write_align", .default_value = "64",
+                 .desc = "Write chunk alignment in bytes (default 64)."},
+                {HTOOL_FLAG_BOOL, 'b', "binary", "false",
+                 .desc = "Stage a raw binary without CR51 descriptor checks."},
+                {HTOOL_FLAG_BOOL, .name = "stats", .default_value = "false",
+                 .desc = "Print byte, RPC, and timing statistics to stderr."},
+                {}},
+        .func = htool_payload_stage,
+    },
+    {
         .verbs = (const char*[]){"payload", "confirm", NULL},
         .desc = "Finish a payload update confirmation.",
         .params =

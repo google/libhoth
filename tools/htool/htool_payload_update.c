@@ -202,13 +202,120 @@ int htool_payload_update_getstatus(const struct htool_invocation* inv) {
 static void print_stage_stats(const struct libhoth_payload_stage_stats* s) {
   fprintf(stderr,
           "image_size=%" PRIu64 " partition_size=%" PRIu64
-          " erased_bytes=%" PRIu64 " erase_rpcs=%" PRIu32
-          " erase_blocks_64k=%" PRIu32 " erase_sectors_4k=%" PRIu32
-          " used_full_erase_fallback=%" PRIu32 " plan_ms=%" PRIu64
-          " erase_ms=%" PRIu64 " total_ms=%" PRIu64 "\n",
-          s->image_size, s->partition_size, s->erased_bytes, s->erase_rpcs,
+          " erased_bytes=%" PRIu64 " written_bytes=%" PRIu64
+          " skipped_ff_bytes=%" PRIu64 " erase_rpcs=%" PRIu32
+          " write_rpcs=%" PRIu32 " erase_blocks_64k=%" PRIu32
+          " erase_sectors_4k=%" PRIu32 " used_full_erase_fallback=%" PRIu32
+          " plan_ms=%" PRIu64 " erase_ms=%" PRIu64 " write_ms=%" PRIu64
+          " verify_ms=%" PRIu64 " total_ms=%" PRIu64 "\n",
+          s->image_size, s->partition_size, s->erased_bytes, s->written_bytes,
+          s->skipped_ff_bytes, s->erase_rpcs, s->write_rpcs,
           s->erase_blocks_64k, s->erase_sectors_4k, s->used_full_erase_fallback,
-          s->plan_ms, s->erase_ms, s->total_ms);
+          s->plan_ms, s->erase_ms, s->write_ms, s->verify_ms, s->total_ms);
+}
+
+int htool_payload_stage(const struct htool_invocation* inv) {
+  struct libhoth_device* dev = htool_libhoth_device();
+  if (!dev) {
+    return -1;
+  }
+
+  const char* image_file = NULL;
+  const char* erase_mode_str = NULL;
+  const char* write_mode_str = NULL;
+  const char* verify_mode_str = NULL;
+  uint32_t erase_chunk_size = 0;
+  uint32_t write_chunk_size = 0;
+  uint32_t write_align = 0;
+  bool binary_file = false;
+  bool show_stats = false;
+
+  if (htool_get_param_string(inv, "source-file", &image_file) ||
+      htool_get_param_string(inv, "erase_mode", &erase_mode_str) ||
+      htool_get_param_string(inv, "write_mode", &write_mode_str) ||
+      htool_get_param_string(inv, "verify", &verify_mode_str) ||
+      htool_get_param_u32(inv, "erase_chunk_size", &erase_chunk_size) ||
+      htool_get_param_u32(inv, "write_chunk_size", &write_chunk_size) ||
+      htool_get_param_u32(inv, "write_align", &write_align) ||
+      htool_get_param_bool(inv, "binary", &binary_file) ||
+      htool_get_param_bool(inv, "stats", &show_stats)) {
+    return -1;
+  }
+
+  struct libhoth_payload_stage_options opts;
+  memset(&opts, 0, sizeof(opts));
+  if (strcasecmp(erase_mode_str, "static") == 0) {
+    opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_STATIC;
+  } else if (strcasecmp(erase_mode_str, "full") == 0) {
+    opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_FULL;
+  } else if (strcasecmp(erase_mode_str, "skip") == 0) {
+    opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_SKIP;
+  } else {
+    fprintf(stderr, "Invalid --erase_mode: %s (expected static, full, skip)\n",
+            erase_mode_str);
+    return -1;
+  }
+
+  if (strcasecmp(write_mode_str, "blind") == 0) {
+    opts.write_mode = LIBHOTH_PAYLOAD_WRITE_BLIND;
+  } else {
+    fprintf(stderr, "Invalid --write_mode: %s (expected blind)\n",
+            write_mode_str);
+    return -1;
+  }
+
+  if (strcasecmp(verify_mode_str, "auto") == 0) {
+    opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_AUTO;
+  } else if (strcasecmp(verify_mode_str, "descriptor") == 0) {
+    opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_DESCRIPTOR;
+  } else if (strcasecmp(verify_mode_str, "full") == 0) {
+    opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_FULL;
+  } else if (strcasecmp(verify_mode_str, "none") == 0) {
+    opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_NONE;
+  } else {
+    fprintf(stderr,
+            "Invalid --verify: %s (expected auto, descriptor, full, none)\n",
+            verify_mode_str);
+    return -1;
+  }
+
+  opts.erase_chunk_size = erase_chunk_size;
+  opts.write_chunk_size = write_chunk_size;
+  opts.write_align = write_align;
+  opts.binary_file = binary_file;
+
+  int fd = open(image_file, O_RDONLY, 0);
+  if (fd == -1) {
+    fprintf(stderr, "Error opening file %s: %s\n", image_file, strerror(errno));
+    return -1;
+  }
+
+  struct stat statbuf;
+  if (fstat(fd, &statbuf) != 0) {
+    fprintf(stderr, "fstat error: %s\n", strerror(errno));
+    close(fd);
+    return -1;
+  }
+  if (statbuf.st_size <= 0 || (uint64_t)statbuf.st_size > UINT32_MAX) {
+    fprintf(stderr, "Invalid image size: %lld\n", (long long)statbuf.st_size);
+    close(fd);
+    return -1;
+  }
+
+  struct libhoth_payload_stage_stats stats;
+  memset(&stats, 0, sizeof(stats));
+  libhoth_error err = libhoth_payload_update_stage_fd(
+      dev, fd, (size_t)statbuf.st_size, &opts, &stats);
+  close(fd);
+
+  if (show_stats) {
+    print_stage_stats(&stats);
+  }
+  if (err != HOTH_SUCCESS) {
+    htool_report_error("payload stage", err);
+    return -1;
+  }
+  return 0;
 }
 
 int htool_payload_erase(const struct htool_invocation* inv) {
