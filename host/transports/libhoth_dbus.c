@@ -108,7 +108,8 @@ static libhoth_error receive(struct libhoth_device* dev, void* response,
   }
 
   // Send the pending host command request.
-  uint64_t timeout_usec = timeout_ms * 1000;
+  uint64_t timeout_usec =
+      timeout_ms > 0 ? (uint64_t)timeout_ms * 1000ULL : 0ULL;
   int rv = sd_bus_call(ctx->bus, ctx->request, timeout_usec, &error, &reply);
   if (rv < 0) {
     fprintf(stderr, "D-Bus call failed: %s\n", error.message);
