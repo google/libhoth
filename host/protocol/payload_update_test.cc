@@ -718,3 +718,42 @@ TEST_F(LibHothTest, payload_update_chunking_with_gaps_and_trailing_erased) {
                                    /*binary_file=*/true),
             HOTH_SUCCESS);
 }
+
+TEST_F(LibHothTest, payload_combined_status) {
+  struct payload_status ps = {};
+  ps.resp_hdr.version = 1;
+  ps.resp_hdr.lockdown_state = 1;
+  ps.resp_hdr.active_half = 0;
+  ps.resp_hdr.region_count = 2;
+  ps.region_state[0].validation_state = PAYLOAD_IMAGE_VALID;
+  ps.region_state[0].version_major = 26;
+
+  struct payload_update_status us = {};
+  us.a_valid = 2;
+  us.b_valid = 3;
+  us.active_half = 0;
+  us.next_half = 1;
+  us.persistent_half = 0;
+
+  {
+    InSequence s;
+    EXPECT_CALL(mock_, send(_,
+                            UsesCommand(HOTH_CMD_BOARD_SPECIFIC_BASE +
+                                        HOTH_PRV_CMD_HOTH_PAYLOAD_STATUS),
+                            _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&ps, sizeof(ps)), Return(LIBHOTH_OK)));
+
+    EXPECT_CALL(mock_, send(_, UsesCommand(kCmd), _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&us, sizeof(us)), Return(LIBHOTH_OK)));
+  }
+
+  struct payload_combined_status combined = {};
+  EXPECT_EQ(libhoth_payload_combined_status(&hoth_dev_, &combined),
+            HOTH_SUCCESS);
+  EXPECT_EQ(combined.status.resp_hdr.active_half, 0);
+  EXPECT_EQ(combined.update_status.next_half, 1);
+}

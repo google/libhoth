@@ -1282,7 +1282,14 @@ static const struct htool_cmd CMDS[] = {
     {
         .verbs = (const char*[]){"payload", "status", NULL},
         .desc = "Show payload status",
-        .params = (const struct htool_param[]){{}},
+        .params =
+            (const struct htool_param[]){
+                {HTOOL_FLAG_BOOL, 'c', "combined", "false",
+                 .desc = "Include next_half/persistent_half from "
+                         "PAYLOAD_UPDATE_GET_STATUS."},
+                {HTOOL_FLAG_BOOL, 'k', "kv", "false",
+                 .desc = "Output combined status as key=value pairs."},
+                {}},
         .func = htool_payload_status,
     },
     {

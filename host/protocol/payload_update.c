@@ -317,6 +317,20 @@ libhoth_error libhoth_payload_update_getstatus(
   return HOTH_SUCCESS;
 }
 
+libhoth_error libhoth_payload_combined_status(
+    struct libhoth_device* dev, struct payload_combined_status* combined) {
+  if (combined == NULL) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_INVALID_PARAMETER);
+  }
+  memset(combined, 0, sizeof(*combined));
+  libhoth_error err = libhoth_payload_status(dev, &combined->status);
+  if (err != HOTH_SUCCESS) {
+    return err;
+  }
+  return libhoth_payload_update_getstatus(dev, &combined->update_status);
+}
+
 libhoth_error libhoth_payload_update_read_chunk(struct libhoth_device* dev,
                                                 int fd, size_t len,
                                                 size_t offset) {

@@ -23,6 +23,7 @@ extern "C" {
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "protocol/payload_status.h"
 #include "protocol/status.h"
 #include "transports/libhoth_device.h"
 
@@ -156,11 +157,18 @@ struct payload_update_activate_response_v1 {
   uint8_t pld_needs_reinitialization;
 } __attribute__((packed));
 
+struct payload_combined_status {
+  struct payload_status status;
+  struct payload_update_status update_status;
+};
+
 libhoth_error libhoth_payload_update(struct libhoth_device* dev, uint8_t* image,
                                      size_t len, bool skip_erase,
                                      bool binary_file);
 libhoth_error libhoth_payload_update_getstatus(
     struct libhoth_device* dev, struct payload_update_status* update_status);
+libhoth_error libhoth_payload_combined_status(
+    struct libhoth_device* dev, struct payload_combined_status* combined);
 libhoth_error libhoth_payload_update_read_chunk(struct libhoth_device* dev,
                                                 int fd, size_t len,
                                                 size_t offset);

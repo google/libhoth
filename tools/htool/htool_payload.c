@@ -31,6 +31,7 @@
 #include "protocol/mauv.h"
 #include "protocol/payload_info.h"
 #include "protocol/payload_status.h"
+#include "protocol/payload_update.h"
 
 static void print_region_attributes(uint16_t attributes) {
   static const struct {
@@ -144,29 +145,76 @@ static int htool_payload_image_close(struct htool_payload_image* img) {
 }
 
 int htool_payload_status(const struct htool_invocation* inv) {
-  (void)inv;
+  bool combined = false;
+  bool kv = false;
+  if (htool_get_param_bool(inv, "combined", &combined) != 0 ||
+      htool_get_param_bool(inv, "kv", &kv) != 0) {
+    return -1;
+  }
+
   struct libhoth_device* dev = htool_libhoth_device();
   if (!dev) {
     return -1;
   }
 
-  struct payload_status ps;
-  libhoth_error err = libhoth_payload_status(dev, &ps);
+  struct payload_combined_status cs;
+  memset(&cs, 0, sizeof(cs));
+  libhoth_error err;
+  if (combined || kv) {
+    err = libhoth_payload_combined_status(dev, &cs);
+  } else {
+    err = libhoth_payload_status(dev, &cs.status);
+  }
   if (err != HOTH_SUCCESS) {
     htool_report_error("payload_status", err);
     return -1;
   }
 
-  struct payload_status_response_header* ppsr = &ps.resp_hdr;
+  struct payload_status* ps = &cs.status;
+  struct payload_status_response_header* ppsr = &ps->resp_hdr;
+
+  if (kv) {
+    uint8_t active_half = ppsr->active_half ? 1 : 0;
+    uint8_t staged_half = active_half ? 0 : 1;
+    printf("lockdown_state=%u\n", ppsr->lockdown_state);
+    printf("active_half=%u\n", active_half);
+    printf("staged_half=%u\n", staged_half);
+    printf("region_count=%u\n", ppsr->region_count);
+    printf("a_valid=%u\n", cs.update_status.a_valid);
+    printf("b_valid=%u\n", cs.update_status.b_valid);
+    printf("next_half=%u\n", cs.update_status.next_half);
+    printf("persistent_half=%u\n", cs.update_status.persistent_half);
+    for (int i = 0; i < ppsr->region_count && i < 2; i++) {
+      const struct payload_region_state* rs = &ps->region_state[i];
+      const char* prefix = (i == 0) ? "region_a" : "region_b";
+      printf("%s_validation_state=%u\n", prefix, rs->validation_state);
+      printf("%s_failure_reason=%u\n", prefix, rs->failure_reason);
+      printf("%s_image_type=%u\n", prefix, rs->image_type);
+      printf("%s_image_family=0x%08" PRIx32 "\n", prefix, rs->image_family);
+      printf("%s_version=%" PRIu32 ".%" PRIu32 ".%" PRIu32 ".%" PRIu32 "\n",
+             prefix, rs->version_major, rs->version_minor, rs->version_point,
+             rs->version_subpoint);
+      printf("%s_descriptor_offset=0x%08" PRIx32 "\n", prefix,
+             rs->descriptor_offset);
+    }
+    return 0;
+  }
 
   printf("lockdown_state: %s (%u)\n",
          libhoth_sps_eeprom_lockdown_status_string(ppsr->lockdown_state),
          ppsr->lockdown_state);
   printf("active_half   : %c\n", ppsr->active_half ? 'B' : 'A');
+  if (combined) {
+    printf("next_half     : %c (%u)\n", cs.update_status.next_half ? 'B' : 'A',
+           cs.update_status.next_half);
+    printf("persistent_half: %c (%u)\n",
+           cs.update_status.persistent_half ? 'B' : 'A',
+           cs.update_status.persistent_half);
+  }
 
   for (int region_index = 0; region_index < ppsr->region_count;
        region_index++) {
-    const struct payload_region_state* rs = &ps.region_state[region_index];
+    const struct payload_region_state* rs = &ps->region_state[region_index];
 
     printf("Region %c:\n", region_index == 0 ? 'A' : 'B');
     printf("  validation_state: %s (%u)\n",
