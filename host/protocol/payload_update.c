@@ -118,9 +118,9 @@ static libhoth_error payload_update_erase_chunk(
 static const size_t kBlockErase = 64 * 1024;
 static const size_t kSectorErase = 4 * 1024;
 
-libhoth_error libhoth_payload_update_erase(struct libhoth_device* const dev,
-                                           const uint32_t offset,
-                                           const uint32_t len) {
+libhoth_error libhoth_payload_update_erase_chunked(
+    struct libhoth_device* const dev, const uint32_t offset, const uint32_t len,
+    uint32_t max_chunk_size) {
   struct libhoth_progress_stderr erase_progress;
   libhoth_progress_stderr_init(&erase_progress, "Erase staging side");
 
@@ -146,6 +146,10 @@ libhoth_error libhoth_payload_update_erase(struct libhoth_device* const dev,
     return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
                                  LIBHOTH_ERR_INVALID_PARAMETER);
   }
+  if (max_chunk_size == 0 || (max_chunk_size % kSectorErase) != 0) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_INVALID_PARAMETER);
+  }
 
   uint32_t erased = 0;
 
@@ -153,9 +157,24 @@ libhoth_error libhoth_payload_update_erase(struct libhoth_device* const dev,
     erase_progress.progress.func(erase_progress.progress.param, erased, len);
     const uint32_t current_offset = offset + erased;
     const uint32_t remaining = len - erased;
-    const bool send_block_erase =
-        (current_offset % kBlockErase == 0) && (remaining >= kBlockErase);
-    const uint32_t chunk_size = send_block_erase ? kBlockErase : kSectorErase;
+    uint32_t chunk_size;
+    if ((current_offset % kBlockErase) == 0 && remaining >= kBlockErase &&
+        max_chunk_size >= kBlockErase) {
+      chunk_size = remaining < max_chunk_size ? remaining : max_chunk_size;
+      // Keep large chunks 64 KiB aligned so the RoT uses 64 KiB block erases.
+      chunk_size = (chunk_size / (uint32_t)kBlockErase) * (uint32_t)kBlockErase;
+    } else {
+      // Advance to the next 64 KiB boundary or finish remaining 4 KiB sectors.
+      uint32_t to_block =
+          (uint32_t)kBlockErase - (current_offset % (uint32_t)kBlockErase);
+      chunk_size = remaining < to_block ? remaining : to_block;
+      if (chunk_size > max_chunk_size) {
+        chunk_size = max_chunk_size;
+      }
+      if (max_chunk_size == kBlockErase) {
+        chunk_size = (uint32_t)kSectorErase;
+      }
+    }
     const libhoth_error ret =
         payload_update_erase_chunk(dev, current_offset, chunk_size);
     if (ret != HOTH_SUCCESS) {
@@ -166,6 +185,13 @@ libhoth_error libhoth_payload_update_erase(struct libhoth_device* const dev,
 
   erase_progress.progress.func(erase_progress.progress.param, len, len);
   return HOTH_SUCCESS;
+}
+
+libhoth_error libhoth_payload_update_erase(struct libhoth_device* const dev,
+                                           const uint32_t offset,
+                                           const uint32_t len) {
+  return libhoth_payload_update_erase_chunked(dev, offset, len,
+                                              (uint32_t)kBlockErase);
 }
 
 struct payload_chunk {

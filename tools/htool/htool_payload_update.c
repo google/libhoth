@@ -203,13 +203,42 @@ int htool_payload_erase(const struct htool_invocation* inv) {
     return -1;
   }
 
-  uint32_t start;
-  uint32_t length;
+  uint32_t start = 0;
+  uint32_t length = 0;
+  uint32_t chunk_size = 0;
+  bool full = false;
   if (htool_get_param_u32(inv, "start", &start) ||
-      htool_get_param_u32(inv, "length", &length)) {
+      htool_get_param_u32(inv, "length", &length) ||
+      htool_get_param_u32(inv, "chunk_size", &chunk_size) ||
+      htool_get_param_bool(inv, "full", &full)) {
     return -1;
   }
-  libhoth_error err = libhoth_payload_update_erase(dev, start, length);
+
+  if (full) {
+    uint32_t part_size = 0;
+    libhoth_error err = libhoth_payload_update_get_size(dev, &part_size);
+    if (err != HOTH_SUCCESS) {
+      htool_report_error("payload_update get_size", err);
+      return -1;
+    }
+    start = 0;
+    length = part_size;
+  }
+
+  if (length == 0) {
+    fprintf(stderr, "Must specify --start and --length, or --full\n");
+    return -1;
+  }
+
+  libhoth_error err;
+  if (chunk_size > 0) {
+    err = libhoth_payload_update_erase_chunked(dev, start, length, chunk_size);
+  } else if (full) {
+    err = libhoth_payload_update_erase_chunked(
+        dev, start, length, LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT);
+  } else {
+    err = libhoth_payload_update_erase(dev, start, length);
+  }
   if (err != HOTH_SUCCESS) {
     htool_report_error("payload_update erase", err);
     return -1;

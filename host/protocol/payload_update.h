@@ -176,6 +176,12 @@ libhoth_error libhoth_payload_update_read_chunk(struct libhoth_device* dev,
                                                 size_t offset);
 libhoth_error libhoth_payload_update_erase(struct libhoth_device* dev,
                                            uint32_t offset, uint32_t len);
+libhoth_error libhoth_payload_update_erase_chunked(struct libhoth_device* dev,
+                                                   uint32_t offset,
+                                                   uint32_t len,
+                                                   uint32_t max_chunk_size);
+
+#define LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT (2u * 1024u * 1024u)
 libhoth_error libhoth_payload_update_activate(
     struct libhoth_device* dev, uint8_t half,
     uint8_t* pld_needs_reinitialization);

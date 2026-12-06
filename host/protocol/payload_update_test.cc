@@ -798,3 +798,30 @@ TEST_F(LibHothTest, payload_update_get_size_power_of_two) {
   EXPECT_EQ(libhoth_payload_update_get_size(&hoth_dev_, &size), HOTH_SUCCESS);
   EXPECT_EQ(size, kPartSize);
 }
+
+TEST_F(LibHothTest, payload_update_erase_chunked_large_chunks) {
+  constexpr uint32_t kTwoMiB = 2 * 1024 * 1024;
+  constexpr uint32_t kTotal = kTwoMiB + kBlockErase + kSectorErase;
+  {
+    InSequence s;
+    EXPECT_CALL(mock_, send(_, IsEraseRequest(0, kTwoMiB), _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&kDummy, 0), Return(LIBHOTH_OK)));
+
+    EXPECT_CALL(mock_, send(_, IsEraseRequest(kTwoMiB, kBlockErase), _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&kDummy, 0), Return(LIBHOTH_OK)));
+
+    EXPECT_CALL(mock_,
+                send(_, IsEraseRequest(kTwoMiB + kBlockErase, kSectorErase), _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&kDummy, 0), Return(LIBHOTH_OK)));
+  }
+
+  EXPECT_EQ(
+      libhoth_payload_update_erase_chunked(&hoth_dev_, 0, kTotal, kTwoMiB),
+      HOTH_SUCCESS);
+}

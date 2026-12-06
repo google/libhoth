@@ -1350,13 +1350,18 @@ static const struct htool_cmd CMDS[] = {
     },
     {
         .verbs = (const char*[]){"payload", "erase", NULL},
-        .desc = "Erase a range on the staging side.",
+        .desc = "Erase a range or the full staging partition.",
         .params =
             (const struct htool_param[]){
                 {HTOOL_FLAG_VALUE, .ch = 's', .name = "start",
+                 .default_value = "0",
                  .desc = "start address of the range to erase"},
                 {HTOOL_FLAG_VALUE, .ch = 'n', .name = "length",
-                 .desc = "length of the range"},
+                 .default_value = "0", .desc = "length of the range"},
+                {HTOOL_FLAG_VALUE, .name = "chunk_size", .default_value = "0",
+                 .desc = "Max erase chunk size in bytes (0 = default)."},
+                {HTOOL_FLAG_BOOL, .name = "full", .default_value = "false",
+                 .desc = "Erase the entire staging partition."},
                 {}},
         .func = htool_payload_erase,
     },
