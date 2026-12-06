@@ -240,6 +240,24 @@ int htool_payload_status(const struct htool_invocation* inv) {
   return 0;
 }
 
+int htool_payload_size(const struct htool_invocation* inv) {
+  (void)inv;
+  struct libhoth_device* dev = htool_libhoth_device();
+  if (!dev) {
+    return -1;
+  }
+
+  uint32_t size = 0;
+  libhoth_error err = libhoth_payload_update_get_size(dev, &size);
+  if (err != HOTH_SUCCESS) {
+    htool_report_error("payload_size", err);
+    return -1;
+  }
+
+  printf("%" PRIu32 "\n", size);
+  return 0;
+}
+
 int htool_payload_info(const struct htool_invocation* inv) {
   struct htool_payload_image img;
   if (htool_payload_image_open(inv, &img) != 0) {

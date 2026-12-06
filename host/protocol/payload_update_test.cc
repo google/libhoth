@@ -757,3 +757,44 @@ TEST_F(LibHothTest, payload_combined_status) {
   EXPECT_EQ(combined.status.resp_hdr.active_half, 0);
   EXPECT_EQ(combined.update_status.next_half, 1);
 }
+
+TEST_F(LibHothTest, payload_update_get_size_power_of_two) {
+  constexpr uint32_t kPartSize = 64u * 1024u * 1024u;
+  uint32_t last_offset = 0;
+  EXPECT_CALL(mock_, send(_, UsesCommand(kCmd), _))
+      .WillRepeatedly([&last_offset](struct libhoth_device*, const void* req,
+                                     size_t) {
+        const auto* p = reinterpret_cast<const struct payload_update_packet*>(
+            static_cast<const uint8_t*>(req) +
+            sizeof(struct hoth_host_request));
+        last_offset = p->offset;
+        return HOTH_SUCCESS;
+      });
+  EXPECT_CALL(mock_, receive)
+      .WillRepeatedly([&last_offset](struct libhoth_device*, void* resp, size_t,
+                                     size_t* actual, int) {
+        auto* hdr = static_cast<struct hoth_host_response*>(resp);
+        std::memset(hdr, 0, sizeof(*hdr));
+        hdr->struct_version = HOTH_HOST_RESPONSE_VERSION;
+        if (last_offset < kPartSize) {
+          hdr->result = HOTH_RES_SUCCESS;
+          hdr->data_len = 1;
+          uint8_t* payload = static_cast<uint8_t*>(resp) + sizeof(*hdr);
+          payload[0] = 0xAB;
+          hdr->checksum =
+              libhoth_calculate_checksum(hdr, sizeof(*hdr), payload, 1);
+          *actual = sizeof(*hdr) + 1;
+        } else {
+          hdr->result = HOTH_RES_INVALID_PARAM;
+          hdr->data_len = 0;
+          hdr->checksum =
+              libhoth_calculate_checksum(hdr, sizeof(*hdr), nullptr, 0);
+          *actual = sizeof(*hdr);
+        }
+        return HOTH_SUCCESS;
+      });
+
+  uint32_t size = 0;
+  EXPECT_EQ(libhoth_payload_update_get_size(&hoth_dev_, &size), HOTH_SUCCESS);
+  EXPECT_EQ(size, kPartSize);
+}

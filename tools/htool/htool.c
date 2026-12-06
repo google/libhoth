@@ -1293,6 +1293,12 @@ static const struct htool_cmd CMDS[] = {
         .func = htool_payload_status,
     },
     {
+        .verbs = (const char*[]){"payload", "size", NULL},
+        .desc = "Print staging payload partition size in bytes.",
+        .params = (const struct htool_param[]){{}},
+        .func = htool_payload_size,
+    },
+    {
         .verbs = (const char*[]){"payload", "update", NULL},
         .desc = "Perform payload update protocol for Titan images.",
         .params =

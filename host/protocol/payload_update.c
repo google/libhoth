@@ -331,6 +331,110 @@ libhoth_error libhoth_payload_combined_status(
   return libhoth_payload_update_getstatus(dev, &combined->update_status);
 }
 
+static bool payload_read_probe_byte(struct libhoth_device* dev, uint32_t offset,
+                                    libhoth_error* err_out) {
+  uint8_t byte = 0;
+  struct payload_update_packet pkt = {
+      .offset = offset,
+      .len = 1,
+      .type = PAYLOAD_UPDATE_READ,
+  };
+  libhoth_error err = libhoth_hostcmd_exec(
+      dev, HOTH_CMD_BOARD_SPECIFIC_BASE + HOTH_PRV_CMD_HOTH_PAYLOAD_UPDATE, 0,
+      &pkt, sizeof(pkt), &byte, sizeof(byte), NULL);
+  if (err_out != NULL) {
+    *err_out = err;
+  }
+  return err == HOTH_SUCCESS;
+}
+
+static bool is_ec_response_error(libhoth_error err) {
+  return LIBHOTH_ERR_GET_SPACE(err) == HOTH_HOST_SPACE_EC ||
+         LIBHOTH_ERR_GET_SPACE(err) == HOTH_HOST_SPACE_PIEROT_ERR;
+}
+
+libhoth_error libhoth_payload_update_get_size(struct libhoth_device* dev,
+                                              uint32_t* size_out) {
+  if (size_out == NULL) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_INVALID_PARAMETER);
+  }
+
+  libhoth_error err = HOTH_SUCCESS;
+  // Verify offset 0 is readable first so transport errors fail fast.
+  if (!payload_read_probe_byte(dev, 0, &err)) {
+    return err;
+  }
+
+  // Fast exponential probe starting at 1 MiB (falls back to 1 byte if < 1 MiB).
+  uint32_t right = 1u << 20;
+  uint32_t left = 0;
+  if (!payload_read_probe_byte(dev, right, &err)) {
+    if (!is_ec_response_error(err)) {
+      return err;
+    }
+    right = 1;
+    while (right < (1u << 20)) {
+      if (!payload_read_probe_byte(dev, right, &err)) {
+        if (!is_ec_response_error(err)) {
+          return err;
+        }
+        break;
+      }
+      left = right;
+      right <<= 1;
+    }
+  } else {
+    left = right;
+    while (right <= (UINT32_MAX >> 1)) {
+      right <<= 1;
+      if (!payload_read_probe_byte(dev, right, &err)) {
+        if (!is_ec_response_error(err)) {
+          return err;
+        }
+        break;
+      }
+      left = right;
+    }
+    // If the highest power of two (2 GiB) succeeded, search up to UINT32_MAX.
+    if (left == right) {
+      right = UINT32_MAX;
+    }
+  }
+
+  // Fast path: most SPI NOR partitions are exact powers of two.
+  // If right failed and (right - 1) succeeds, size is exactly right.
+  if (right > left && right > 0 &&
+      payload_read_probe_byte(dev, right - 1, &err)) {
+    *size_out = right;
+    return HOTH_SUCCESS;
+  } else if (err != HOTH_SUCCESS && !is_ec_response_error(err)) {
+    return err;
+  }
+
+  // General binary search in (left, right).
+  uint32_t lo = left + 1;
+  uint32_t hi = right;
+  while (lo < hi) {
+    uint32_t mid = lo + ((hi - lo) >> 1);
+    if (payload_read_probe_byte(dev, mid, &err)) {
+      lo = mid + 1;
+    } else {
+      if (!is_ec_response_error(err)) {
+        return err;
+      }
+      hi = mid;
+    }
+  }
+
+  if (lo == 0) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_FAIL);
+  }
+  *size_out = lo;
+  return HOTH_SUCCESS;
+}
+
 libhoth_error libhoth_payload_update_read_chunk(struct libhoth_device* dev,
                                                 int fd, size_t len,
                                                 size_t offset) {

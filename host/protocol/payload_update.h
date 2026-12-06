@@ -169,6 +169,8 @@ libhoth_error libhoth_payload_update_getstatus(
     struct libhoth_device* dev, struct payload_update_status* update_status);
 libhoth_error libhoth_payload_combined_status(
     struct libhoth_device* dev, struct payload_combined_status* combined);
+libhoth_error libhoth_payload_update_get_size(struct libhoth_device* dev,
+                                              uint32_t* size_out);
 libhoth_error libhoth_payload_update_read_chunk(struct libhoth_device* dev,
                                                 int fd, size_t len,
                                                 size_t offset);
