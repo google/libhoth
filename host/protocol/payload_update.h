@@ -181,6 +181,8 @@ libhoth_error libhoth_payload_update_erase_chunked(struct libhoth_device* dev,
                                                    uint32_t len,
                                                    uint32_t max_chunk_size);
 
+#define HOTH_RES_PAYLOAD_UPDATE_CONFIRM_NO_PENDING_PAYLOAD 0xD004
+
 #define LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT (2u * 1024u * 1024u)
 libhoth_error libhoth_payload_update_activate(
     struct libhoth_device* dev, uint8_t half,
@@ -193,7 +195,12 @@ libhoth_error libhoth_payload_update_deactivate(
 libhoth_error libhoth_payload_update_verify(struct libhoth_device* dev);
 libhoth_error libhoth_payload_update_verify_descriptor(
     struct libhoth_device* dev);
+libhoth_error libhoth_payload_update_verify_auto(struct libhoth_device* dev,
+                                                 bool* used_descriptor_only);
 libhoth_error libhoth_payload_update_confirm(struct libhoth_device* dev);
+libhoth_error libhoth_payload_update_confirm_ex(struct libhoth_device* dev,
+                                                uint64_t cookie,
+                                                bool ignore_no_pending);
 libhoth_error libhoth_payload_update_confirm_enable(struct libhoth_device* dev,
                                                     bool enable,
                                                     uint32_t timeout_seconds);

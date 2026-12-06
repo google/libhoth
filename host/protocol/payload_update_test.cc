@@ -862,3 +862,69 @@ TEST_F(LibHothTest, payload_deactivate_activates_active_half) {
             HOTH_SUCCESS);
   EXPECT_EQ(pld_reinit, 0);
 }
+
+TEST_F(LibHothTest, payload_verify_auto_fallback) {
+  auto is_verify_type = [](uint8_t expected_type) {
+    return [expected_type](const void* reqdata) {
+      const auto* pkt =
+          static_cast<const struct payload_update_packet*>(reqdata);
+      return pkt->type == expected_type;
+    };
+  };
+  {
+    InSequence s;
+    EXPECT_CALL(
+        mock_, send(_,
+                    UsesCommandWithData(
+                        kCmd, is_verify_type(PAYLOAD_UPDATE_VERIFY_DESCRIPTOR)),
+                    _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce([](struct libhoth_device*, void* resp, size_t, size_t* actual,
+                     int) {
+          auto* hdr = static_cast<struct hoth_host_response*>(resp);
+          std::memset(hdr, 0, sizeof(*hdr));
+          hdr->struct_version = HOTH_HOST_RESPONSE_VERSION;
+          hdr->result = HOTH_RES_INVALID_PARAM;
+          hdr->checksum =
+              libhoth_calculate_checksum(hdr, sizeof(*hdr), nullptr, 0);
+          *actual = sizeof(*hdr);
+          return HOTH_SUCCESS;
+        });
+
+    EXPECT_CALL(mock_, send(_,
+                            UsesCommandWithData(
+                                kCmd, is_verify_type(PAYLOAD_UPDATE_VERIFY)),
+                            _))
+        .WillOnce(Return(LIBHOTH_OK));
+    EXPECT_CALL(mock_, receive)
+        .WillOnce(DoAll(CopyResp(&kDummy, 0), Return(LIBHOTH_OK)));
+  }
+
+  bool used_desc = true;
+  EXPECT_EQ(libhoth_payload_update_verify_auto(&hoth_dev_, &used_desc),
+            HOTH_SUCCESS);
+  EXPECT_FALSE(used_desc);
+}
+
+TEST_F(LibHothTest, payload_confirm_ex_ignores_0xd004) {
+  EXPECT_CALL(mock_, send(_, UsesCommand(kCmd), _))
+      .WillOnce(Return(LIBHOTH_OK));
+  EXPECT_CALL(mock_, receive)
+      .WillOnce(
+          [](struct libhoth_device*, void* resp, size_t, size_t* actual, int) {
+            auto* hdr = static_cast<struct hoth_host_response*>(resp);
+            std::memset(hdr, 0, sizeof(*hdr));
+            hdr->struct_version = HOTH_HOST_RESPONSE_VERSION;
+            hdr->result = HOTH_RES_PAYLOAD_UPDATE_CONFIRM_NO_PENDING_PAYLOAD;
+            hdr->data_len = 0;
+            hdr->checksum =
+                libhoth_calculate_checksum(hdr, sizeof(*hdr), nullptr, 0);
+            *actual = sizeof(*hdr);
+            return HOTH_SUCCESS;
+          });
+
+  EXPECT_EQ(libhoth_payload_update_confirm_ex(&hoth_dev_, /*cookie=*/42,
+                                              /*ignore_no_pending=*/true),
+            HOTH_SUCCESS);
+}

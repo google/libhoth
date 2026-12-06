@@ -587,11 +587,34 @@ libhoth_error libhoth_payload_update_verify_descriptor(
       dev, PAYLOAD_UPDATE_VERIFY_DESCRIPTOR);
 }
 
-libhoth_error libhoth_payload_update_confirm(struct libhoth_device* dev) {
+libhoth_error libhoth_payload_update_verify_auto(struct libhoth_device* dev,
+                                                 bool* used_descriptor_only) {
+  libhoth_error err = libhoth_payload_update_verify_descriptor(dev);
+  if (err == HOTH_SUCCESS) {
+    if (used_descriptor_only != NULL) {
+      *used_descriptor_only = true;
+    }
+    return HOTH_SUCCESS;
+  }
+  if (LIBHOTH_ERR_GET_SPACE(err) == HOTH_HOST_SPACE_EC &&
+      (LIBHOTH_ERR_GET_CODE(err) == HOTH_RES_INVALID_PARAM ||
+       LIBHOTH_ERR_GET_CODE(err) == HOTH_RES_INVALID_COMMAND)) {
+    if (used_descriptor_only != NULL) {
+      *used_descriptor_only = false;
+    }
+    return libhoth_payload_update_verify(dev);
+  }
+  return err;
+}
+
+libhoth_error libhoth_payload_update_confirm_ex(struct libhoth_device* dev,
+                                                uint64_t cookie,
+                                                bool ignore_no_pending) {
   payload_update_confirm_response_t confirm_response = {0};
 
   payload_update_confirm_request_t confirm_request = {0};
   confirm_request.op = PAYLOAD_UPDATE_CONFIRM_OP_CONFIRM;
+  confirm_request.cookie = cookie;
 
   struct payload_update_packet pkt_header = {
       .type = PAYLOAD_UPDATE_CONFIRM,
@@ -604,10 +627,21 @@ libhoth_error libhoth_payload_update_confirm(struct libhoth_device* dev) {
   memcpy(&send_buf[sizeof(pkt_header)], &confirm_request,
          sizeof(confirm_request));
 
-  return libhoth_hostcmd_exec(
+  libhoth_error err = libhoth_hostcmd_exec(
       dev, HOTH_CMD_BOARD_SPECIFIC_BASE + HOTH_PRV_CMD_HOTH_PAYLOAD_UPDATE, 0,
       send_buf, sizeof(send_buf), &confirm_response, sizeof(confirm_response),
       NULL);
+  if (ignore_no_pending && LIBHOTH_ERR_GET_SPACE(err) == HOTH_HOST_SPACE_EC &&
+      LIBHOTH_ERR_GET_CODE(err) ==
+          HOTH_RES_PAYLOAD_UPDATE_CONFIRM_NO_PENDING_PAYLOAD) {
+    return HOTH_SUCCESS;
+  }
+  return err;
+}
+
+libhoth_error libhoth_payload_update_confirm(struct libhoth_device* dev) {
+  return libhoth_payload_update_confirm_ex(dev, /*cookie=*/0,
+                                           /*ignore_no_pending=*/false);
 }
 
 libhoth_error libhoth_payload_update_confirm_enable(struct libhoth_device* dev,

@@ -321,12 +321,17 @@ int htool_payload_update_verify(const struct htool_invocation* inv) {
   }
 
   bool verify_only_descriptor = false;
-  if (htool_get_param_bool(inv, "descriptor", &verify_only_descriptor)) {
+  bool verify_auto = false;
+  if (htool_get_param_bool(inv, "descriptor", &verify_only_descriptor) ||
+      htool_get_param_bool(inv, "auto", &verify_auto)) {
     return -1;
   }
   libhoth_error err;
+  bool used_descriptor = verify_only_descriptor;
   if (verify_only_descriptor) {
     err = libhoth_payload_update_verify_descriptor(dev);
+  } else if (verify_auto) {
+    err = libhoth_payload_update_verify_auto(dev, &used_descriptor);
   } else {
     fprintf(stderr,
             "Verifying the payload. This can take up to three minutes...\n");
@@ -336,7 +341,7 @@ int htool_payload_update_verify(const struct htool_invocation* inv) {
     htool_report_error("payload_update verify", err);
     return -1;
   }
-  if (verify_only_descriptor) {
+  if (used_descriptor) {
     printf("Payload verify descriptor successful\n");
   } else {
     printf("Payload verify successful\n");
@@ -350,7 +355,15 @@ int htool_payload_update_confirm(const struct htool_invocation* inv) {
     return -1;
   }
 
-  libhoth_error err = libhoth_payload_update_confirm(dev);
+  uint64_t cookie = 0;
+  bool ignore_no_pending = false;
+  if (htool_get_param_u64(inv, "cookie", &cookie) ||
+      htool_get_param_bool(inv, "ignore_no_pending", &ignore_no_pending)) {
+    return -1;
+  }
+
+  libhoth_error err =
+      libhoth_payload_update_confirm_ex(dev, cookie, ignore_no_pending);
   if (err != HOTH_SUCCESS) {
     htool_report_error("payload_update confirm", err);
     return -1;

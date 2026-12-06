@@ -1276,6 +1276,9 @@ static const struct htool_cmd CMDS[] = {
                 {HTOOL_FLAG_BOOL, 'd', "descriptor", "false",
                  .desc = "Verify only the image descriptor "
                          "(PAYLOAD_UPDATE_VERIFY_DESCRIPTOR)."},
+                {HTOOL_FLAG_BOOL, 'a', "auto", "false",
+                 .desc = "Try descriptor verify first and fall back to full "
+                         "verify if unsupported."},
                 {}},
         .func = htool_payload_update_verify,
     },
@@ -1314,7 +1317,14 @@ static const struct htool_cmd CMDS[] = {
     {
         .verbs = (const char*[]){"payload", "confirm", NULL},
         .desc = "Finish a payload update confirmation.",
-        .params = (const struct htool_param[]){{}},
+        .params =
+            (const struct htool_param[]){
+                {HTOOL_FLAG_VALUE, 'c', "cookie", "0",
+                 .desc = "Optional 64-bit confirmation cookie."},
+                {HTOOL_FLAG_BOOL, .name = "ignore_no_pending",
+                 .default_value = "false",
+                 .desc = "Treat NO_PENDING_PAYLOAD (0xD004) as success."},
+                {}},
         .func = htool_payload_update_confirm,
     },
     {
