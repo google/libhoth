@@ -184,6 +184,23 @@ libhoth_error libhoth_payload_update_erase_chunked(struct libhoth_device* dev,
 #define HOTH_RES_PAYLOAD_UPDATE_CONFIRM_NO_PENDING_PAYLOAD 0xD004
 
 #define LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT (2u * 1024u * 1024u)
+
+struct libhoth_payload_stage_stats {
+  uint64_t image_size;
+  uint64_t partition_size;
+  uint64_t erased_bytes;
+  uint32_t erase_rpcs;
+  uint32_t erase_blocks_64k;
+  uint32_t erase_sectors_4k;
+  uint32_t used_full_erase_fallback;
+  uint64_t plan_ms;
+  uint64_t erase_ms;
+  uint64_t total_ms;
+};
+
+libhoth_error libhoth_payload_update_erase_static_fd(
+    struct libhoth_device* dev, int fd, size_t image_size,
+    uint32_t max_erase_chunk, struct libhoth_payload_stage_stats* stats_out);
 libhoth_error libhoth_payload_update_activate(
     struct libhoth_device* dev, uint8_t half,
     uint8_t* pld_needs_reinitialization);

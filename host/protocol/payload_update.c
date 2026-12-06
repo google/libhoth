@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "protocol/command_version.h"
@@ -642,6 +643,195 @@ libhoth_error libhoth_payload_update_confirm_ex(struct libhoth_device* dev,
 libhoth_error libhoth_payload_update_confirm(struct libhoth_device* dev) {
   return libhoth_payload_update_confirm_ex(dev, /*cookie=*/0,
                                            /*ignore_no_pending=*/false);
+}
+
+static uint64_t monotonic_ms(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+    return 0;
+  }
+  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static libhoth_error plan_static_ranges_guarded(
+    struct libhoth_device* dev, int fd, size_t image_size,
+    struct libhoth_payload_range* ranges_out, size_t max_ranges,
+    size_t* num_ranges_out, struct libhoth_payload_stage_stats* stats,
+    bool* fallback_to_full) {
+  *fallback_to_full = false;
+  *num_ranges_out = 0;
+
+  struct payload_info_all info_all;
+  memset(&info_all, 0, sizeof(info_all));
+  if (!libhoth_payload_info_all_fd(fd, image_size, &info_all) ||
+      !libhoth_payload_validate_layout(&info_all, image_size)) {
+    *fallback_to_full = true;
+    return HOTH_SUCCESS;
+  }
+
+  uint32_t part_size = 0;
+  libhoth_error err = libhoth_payload_update_get_size(dev, &part_size);
+  if (err != HOTH_SUCCESS) {
+    return err;
+  }
+  stats->partition_size = part_size;
+  if (part_size != image_size) {
+    *fallback_to_full = true;
+    return HOTH_SUCCESS;
+  }
+
+  size_t num_ranges = 0;
+  if (!libhoth_payload_get_static_ranges_fd(
+          fd, image_size, &info_all, ranges_out, max_ranges, &num_ranges)) {
+    *fallback_to_full = true;
+    return HOTH_SUCCESS;
+  }
+
+  // Hardware descriptor uniqueness guard: ensure no stale CR51 descriptor on
+  // the staging side sits outside the planned erase ranges (which would cause
+  // RoT validation to fail with MULTIPLE_DESCRIPTORS_FOUND).
+  struct payload_status ps;
+  memset(&ps, 0, sizeof(ps));
+  err = libhoth_payload_status(dev, &ps);
+  if (err != HOTH_SUCCESS) {
+    return err;
+  }
+  uint8_t staged = ps.resp_hdr.active_half ? 0 : 1;
+  if (staged >= ps.resp_hdr.region_count) {
+    *fallback_to_full = true;
+    return HOTH_SUCCESS;
+  }
+
+  if (ps.region_state[staged].validation_state == PAYLOAD_IMAGE_UNVERIFIED) {
+    // Trigger descriptor scan once; ignore EC validation error (e.g. blank
+    // flash) and re-read status to learn whether a stale descriptor exists.
+    libhoth_error v_err = libhoth_payload_update_verify_descriptor(dev);
+    if (v_err != HOTH_SUCCESS && !is_ec_response_error(v_err)) {
+      return v_err;
+    }
+    err = libhoth_payload_status(dev, &ps);
+    if (err != HOTH_SUCCESS) {
+      return err;
+    }
+    staged = ps.resp_hdr.active_half ? 0 : 1;
+    if (staged >= ps.resp_hdr.region_count) {
+      *fallback_to_full = true;
+      return HOTH_SUCCESS;
+    }
+  }
+
+  const struct payload_region_state* rs = &ps.region_state[staged];
+  if (rs->validation_state == PAYLOAD_IMAGE_UNVERIFIED) {
+    *fallback_to_full = true;
+    return HOTH_SUCCESS;
+  }
+  if (rs->validation_state == PAYLOAD_IMAGE_INVALID &&
+      rs->failure_reason ==
+          PAYLOAD_VALIDATION_ERROR_MULTIPLE_DESCRIPTORS_FOUND) {
+    *fallback_to_full = true;
+    return HOTH_SUCCESS;
+  }
+
+  bool has_existing_descriptor =
+      (rs->validation_state != PAYLOAD_IMAGE_INVALID) ||
+      (rs->failure_reason != PAYLOAD_VALIDATION_ERROR_RUNTIME_FAILURE &&
+       rs->failure_reason != PAYLOAD_VALIDATION_ERROR_UNSUPPORTED_DESCRIPTOR &&
+       rs->failure_reason != PAYLOAD_VALIDATION_ERROR_INVALID_DESCRIPTOR);
+  if (has_existing_descriptor &&
+      !libhoth_payload_offset_in_ranges(rs->descriptor_offset, ranges_out,
+                                        num_ranges)) {
+    *fallback_to_full = true;
+    return HOTH_SUCCESS;
+  }
+
+  *num_ranges_out = num_ranges;
+  return HOTH_SUCCESS;
+}
+
+static libhoth_error erase_range_counted(
+    struct libhoth_device* dev, uint32_t offset, uint32_t len,
+    uint32_t max_chunk_size, struct libhoth_payload_stage_stats* stats) {
+  uint32_t erased = 0;
+  uint64_t t0 = monotonic_ms();
+  while (erased < len) {
+    const uint32_t cur = offset + erased;
+    const uint32_t rem = len - erased;
+    uint32_t chunk;
+    if ((cur % kBlockErase) == 0 && rem >= kBlockErase &&
+        max_chunk_size >= kBlockErase) {
+      chunk = rem < max_chunk_size ? rem : max_chunk_size;
+      chunk = (chunk / (uint32_t)kBlockErase) * (uint32_t)kBlockErase;
+      stats->erase_blocks_64k += chunk / (uint32_t)kBlockErase;
+    } else {
+      uint32_t to_block = (uint32_t)kBlockErase - (cur % (uint32_t)kBlockErase);
+      chunk = rem < to_block ? rem : to_block;
+      if (chunk > max_chunk_size) {
+        chunk = max_chunk_size;
+      }
+      stats->erase_sectors_4k += chunk / (uint32_t)kSectorErase;
+    }
+    libhoth_error ret = payload_update_erase_chunk(dev, cur, chunk);
+    if (ret != HOTH_SUCCESS) {
+      stats->erase_ms += monotonic_ms() - t0;
+      return ret;
+    }
+    stats->erase_rpcs++;
+    stats->erased_bytes += chunk;
+    erased += chunk;
+  }
+  stats->erase_ms += monotonic_ms() - t0;
+  return HOTH_SUCCESS;
+}
+
+libhoth_error libhoth_payload_update_erase_static_fd(
+    struct libhoth_device* dev, int fd, size_t image_size,
+    uint32_t max_erase_chunk, struct libhoth_payload_stage_stats* stats_out) {
+  struct libhoth_payload_stage_stats local_stats;
+  struct libhoth_payload_stage_stats* stats =
+      stats_out != NULL ? stats_out : &local_stats;
+  memset(stats, 0, sizeof(*stats));
+  stats->image_size = image_size;
+
+  if (fd < 0 || image_size == 0 || image_size > UINT32_MAX ||
+      (image_size % kSectorErase) != 0) {
+    return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                 LIBHOTH_ERR_IMAGE_NOT_SECTOR_ALIGNED);
+  }
+  if (max_erase_chunk == 0) {
+    max_erase_chunk = LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT;
+  }
+
+  uint64_t t_total = monotonic_ms();
+  uint64_t t_plan = t_total;
+  struct libhoth_payload_range ranges[PAYLOAD_INFO_ALL_MAX_REGIONS];
+  size_t num_ranges = 0;
+  bool fallback_full = false;
+  libhoth_error err = plan_static_ranges_guarded(
+      dev, fd, image_size, ranges, PAYLOAD_INFO_ALL_MAX_REGIONS, &num_ranges,
+      stats, &fallback_full);
+  stats->plan_ms = monotonic_ms() - t_plan;
+  if (err != HOTH_SUCCESS) {
+    stats->total_ms = monotonic_ms() - t_total;
+    return err;
+  }
+
+  if (fallback_full) {
+    stats->used_full_erase_fallback = 1;
+    ranges[0].offset = 0;
+    ranges[0].len = (uint32_t)image_size;
+    num_ranges = 1;
+  }
+
+  for (size_t i = 0; i < num_ranges; ++i) {
+    err = erase_range_counted(dev, ranges[i].offset, ranges[i].len,
+                              max_erase_chunk, stats);
+    if (err != HOTH_SUCCESS) {
+      stats->total_ms = monotonic_ms() - t_total;
+      return err;
+    }
+  }
+  stats->total_ms = monotonic_ms() - t_total;
+  return HOTH_SUCCESS;
 }
 
 libhoth_error libhoth_payload_update_confirm_enable(struct libhoth_device* dev,

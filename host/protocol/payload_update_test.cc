@@ -928,3 +928,247 @@ TEST_F(LibHothTest, payload_confirm_ex_ignores_0xd004) {
                                               /*ignore_no_pending=*/true),
             HOTH_SUCCESS);
 }
+
+namespace {
+
+// Minimal in-memory SPI NOR staging flash simulator enforcing real NOR bit
+// rules (writes can only clear 1->0 bits; erase restores 0xFF).
+struct FakeStagingFlash {
+  std::vector<uint8_t> mem;
+  struct payload_status ps = {};
+  bool finalize_called = false;
+  bool verify_desc_called = false;
+  bool verify_full_called = false;
+  bool verify_desc_unsupported = false;
+  uint32_t erase_calls = 0;
+  uint32_t write_calls = 0;
+  uint32_t read_calls = 0;
+  std::vector<uint8_t> pending_resp;
+
+  explicit FakeStagingFlash(size_t size, uint8_t init_byte = 0xFF)
+      : mem(size, init_byte) {
+    ps.resp_hdr.version = 1;
+    ps.resp_hdr.lockdown_state = 1;
+    ps.resp_hdr.active_half = 0;
+    ps.resp_hdr.region_count = 2;
+    ps.region_state[0].validation_state = PAYLOAD_IMAGE_VALID;
+    ps.region_state[1].validation_state = PAYLOAD_IMAGE_INVALID;
+    ps.region_state[1].failure_reason =
+        PAYLOAD_VALIDATION_ERROR_INVALID_DESCRIPTOR;
+  }
+
+  void MakeResp(uint16_t result, const void* payload, size_t len) {
+    pending_resp.resize(sizeof(struct hoth_host_response) + len);
+    auto* hdr =
+        reinterpret_cast<struct hoth_host_response*>(pending_resp.data());
+    std::memset(hdr, 0, sizeof(*hdr));
+    hdr->struct_version = HOTH_HOST_RESPONSE_VERSION;
+    hdr->result = result;
+    hdr->data_len = static_cast<uint16_t>(len);
+    if (len > 0 && payload != nullptr) {
+      std::memcpy(pending_resp.data() + sizeof(*hdr), payload, len);
+    }
+    hdr->checksum = libhoth_calculate_checksum(
+        hdr, sizeof(*hdr),
+        len > 0 ? pending_resp.data() + sizeof(*hdr) : nullptr, len);
+  }
+
+  libhoth_error HandleSend(const void* req, size_t) {
+    const auto* hdr = static_cast<const struct hoth_host_request*>(req);
+    const uint8_t* body =
+        static_cast<const uint8_t*>(req) + sizeof(struct hoth_host_request);
+    if (hdr->command ==
+        HOTH_CMD_BOARD_SPECIFIC_BASE + HOTH_PRV_CMD_HOTH_PAYLOAD_STATUS) {
+      MakeResp(HOTH_RES_SUCCESS, &ps, sizeof(ps));
+      return HOTH_SUCCESS;
+    }
+    if (hdr->command == kCmd) {
+      const auto* pkt =
+          reinterpret_cast<const struct payload_update_packet*>(body);
+      const uint8_t* data = body + sizeof(*pkt);
+      switch (pkt->type) {
+        case PAYLOAD_UPDATE_READ: {
+          read_calls++;
+          if (pkt->offset >= mem.size() ||
+              pkt->len > mem.size() - pkt->offset) {
+            MakeResp(HOTH_RES_INVALID_PARAM, nullptr, 0);
+          } else {
+            MakeResp(HOTH_RES_SUCCESS, mem.data() + pkt->offset, pkt->len);
+          }
+          return HOTH_SUCCESS;
+        }
+        case PAYLOAD_UPDATE_ERASE: {
+          erase_calls++;
+          if (pkt->offset >= mem.size() ||
+              pkt->len > mem.size() - pkt->offset ||
+              (pkt->offset % kSectorErase) != 0 ||
+              (pkt->len % kSectorErase) != 0) {
+            MakeResp(HOTH_RES_INVALID_PARAM, nullptr, 0);
+          } else {
+            std::memset(mem.data() + pkt->offset, 0xFF, pkt->len);
+            MakeResp(HOTH_RES_SUCCESS, nullptr, 0);
+          }
+          return HOTH_SUCCESS;
+        }
+        case PAYLOAD_UPDATE_CONTINUE: {
+          write_calls++;
+          if (pkt->offset >= mem.size() ||
+              pkt->len > mem.size() - pkt->offset) {
+            MakeResp(HOTH_RES_INVALID_PARAM, nullptr, 0);
+          } else {
+            for (uint32_t i = 0; i < pkt->len; ++i) {
+              mem[pkt->offset + i] &= data[i];
+            }
+            MakeResp(HOTH_RES_SUCCESS, nullptr, 0);
+          }
+          return HOTH_SUCCESS;
+        }
+        case PAYLOAD_UPDATE_VERIFY_DESCRIPTOR: {
+          verify_desc_called = true;
+          if (verify_desc_unsupported) {
+            MakeResp(HOTH_RES_INVALID_PARAM, nullptr, 0);
+          } else {
+            MakeResp(HOTH_RES_SUCCESS, nullptr, 0);
+          }
+          return HOTH_SUCCESS;
+        }
+        case PAYLOAD_UPDATE_VERIFY: {
+          verify_full_called = true;
+          MakeResp(HOTH_RES_SUCCESS, nullptr, 0);
+          return HOTH_SUCCESS;
+        }
+        case PAYLOAD_UPDATE_FINALIZE: {
+          finalize_called = true;
+          MakeResp(HOTH_RES_ACCESS_DENIED, nullptr, 0);
+          return HOTH_SUCCESS;
+        }
+        default:
+          MakeResp(HOTH_RES_INVALID_PARAM, nullptr, 0);
+          return HOTH_SUCCESS;
+      }
+    }
+    MakeResp(HOTH_RES_INVALID_COMMAND, nullptr, 0);
+    return HOTH_SUCCESS;
+  }
+
+  libhoth_error HandleReceive(void* resp, size_t max_len, size_t* actual) {
+    if (pending_resp.size() > max_len) {
+      return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                   LIBHOTH_ERR_RESPONSE_BUFFER_OVERFLOW);
+    }
+    std::memcpy(resp, pending_resp.data(), pending_resp.size());
+    *actual = pending_resp.size();
+    return HOTH_SUCCESS;
+  }
+};
+
+std::vector<uint8_t> MakeTestCr51Image(size_t total_size, uint8_t fill_byte) {
+  // Layout: [0..64K) STATIC, [64K..128K) STATIC descriptor, [128K..end) rwfs
+  // (PERSISTENT, all 0xFF).
+  std::vector<uint8_t> img(total_size, 0xFF);
+  std::memset(img.data(), fill_byte, kBlockErase);
+
+  struct image_descriptor descr = {};
+  descr.descriptor_magic = TITAN_IMAGE_DESCRIPTOR_MAGIC;
+  descr.descriptor_major = 1;
+  descr.descriptor_offset = kBlockErase;
+  descr.descriptor_area_size = 4096;
+  descr.hash_type = HASH_SHA2_256;
+  descr.region_count = 3;
+  descr.image_size = static_cast<uint32_t>(total_size);
+  std::memcpy(img.data() + kBlockErase, &descr, sizeof(descr));
+
+  struct image_region regions[3] = {};
+  regions[0].region_offset = 0;
+  regions[0].region_size = kBlockErase;
+  regions[0].region_attributes = IMAGE_REGION_STATIC;
+  regions[1].region_offset = kBlockErase;
+  regions[1].region_size = kBlockErase;
+  regions[1].region_attributes = IMAGE_REGION_STATIC;
+  regions[2].region_offset = 2 * kBlockErase;
+  regions[2].region_size = static_cast<uint32_t>(total_size - 2 * kBlockErase);
+  regions[2].region_attributes = IMAGE_REGION_PERSISTENT;
+  std::memcpy(img.data() + kBlockErase + sizeof(descr), regions,
+              sizeof(regions));
+  return img;
+}
+
+int WriteTempImage(const std::vector<uint8_t>& img) {
+  std::string path = testing::TempDir() + "/libhoth_stage_XXXXXX";
+  int fd = mkstemp(&path[0]);
+  if (fd >= 0) {
+    unlink(path.c_str());
+    ssize_t n = write(fd, img.data(), img.size());
+    if (n != static_cast<ssize_t>(img.size())) {
+      close(fd);
+      return -1;
+    }
+  }
+  return fd;
+}
+
+}  // namespace
+
+TEST_F(LibHothTest, payload_erase_static_skips_blank_persistent_region) {
+  constexpr size_t kSize = 4 * kBlockErase;  // 256 KiB
+  auto img = MakeTestCr51Image(kSize, 0x5A);
+  int fd = WriteTempImage(img);
+  ASSERT_GE(fd, 0);
+
+  FakeStagingFlash flash(kSize, 0xCC);
+  EXPECT_CALL(mock_, send)
+      .WillRepeatedly(
+          [&flash](struct libhoth_device*, const void* req, size_t len) {
+            return flash.HandleSend(req, len);
+          });
+  EXPECT_CALL(mock_, receive)
+      .WillRepeatedly([&flash](struct libhoth_device*, void* resp,
+                               size_t max_len, size_t* actual, int) {
+        return flash.HandleReceive(resp, max_len, actual);
+      });
+
+  struct libhoth_payload_stage_stats stats = {};
+  EXPECT_EQ(libhoth_payload_update_erase_static_fd(&hoth_dev_, fd, img.size(),
+                                                   0, &stats),
+            HOTH_SUCCESS);
+  close(fd);
+
+  EXPECT_EQ(stats.used_full_erase_fallback, 0u);
+  EXPECT_EQ(stats.erased_bytes, 2 * kBlockErase);
+  EXPECT_EQ(flash.mem[0], 0xFF);
+  EXPECT_EQ(flash.mem[2 * kBlockErase], 0xCC);
+}
+
+TEST_F(LibHothTest, payload_erase_static_falls_back_on_stale_descriptor) {
+  constexpr size_t kSize = 4 * kBlockErase;
+  auto img = MakeTestCr51Image(kSize, 0x33);
+  int fd = WriteTempImage(img);
+  ASSERT_GE(fd, 0);
+
+  FakeStagingFlash flash(kSize, 0xCC);
+  // Pretend staging flash has a stale descriptor at 0x30000 (inside rwfs).
+  flash.ps.region_state[1].validation_state = PAYLOAD_DESCRIPTOR_VALID;
+  flash.ps.region_state[1].failure_reason = PAYLOAD_VALIDATION_SUCCESS;
+  flash.ps.region_state[1].descriptor_offset = 3 * kBlockErase;
+
+  EXPECT_CALL(mock_, send)
+      .WillRepeatedly(
+          [&flash](struct libhoth_device*, const void* req, size_t len) {
+            return flash.HandleSend(req, len);
+          });
+  EXPECT_CALL(mock_, receive)
+      .WillRepeatedly([&flash](struct libhoth_device*, void* resp,
+                               size_t max_len, size_t* actual, int) {
+        return flash.HandleReceive(resp, max_len, actual);
+      });
+
+  struct libhoth_payload_stage_stats stats = {};
+  EXPECT_EQ(libhoth_payload_update_erase_static_fd(&hoth_dev_, fd, img.size(),
+                                                   0, &stats),
+            HOTH_SUCCESS);
+  close(fd);
+
+  EXPECT_EQ(stats.used_full_erase_fallback, 1u);
+  EXPECT_EQ(stats.erased_bytes, kSize);
+  EXPECT_EQ(flash.mem[3 * kBlockErase], 0xFF);
+}

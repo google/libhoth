@@ -16,6 +16,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -198,6 +199,18 @@ int htool_payload_update_getstatus(const struct htool_invocation* inv) {
   return 0;
 }
 
+static void print_stage_stats(const struct libhoth_payload_stage_stats* s) {
+  fprintf(stderr,
+          "image_size=%" PRIu64 " partition_size=%" PRIu64
+          " erased_bytes=%" PRIu64 " erase_rpcs=%" PRIu32
+          " erase_blocks_64k=%" PRIu32 " erase_sectors_4k=%" PRIu32
+          " used_full_erase_fallback=%" PRIu32 " plan_ms=%" PRIu64
+          " erase_ms=%" PRIu64 " total_ms=%" PRIu64 "\n",
+          s->image_size, s->partition_size, s->erased_bytes, s->erase_rpcs,
+          s->erase_blocks_64k, s->erase_sectors_4k, s->used_full_erase_fallback,
+          s->plan_ms, s->erase_ms, s->total_ms);
+}
+
 int htool_payload_erase(const struct htool_invocation* inv) {
   struct libhoth_device* dev = htool_libhoth_device();
   if (!dev) {
@@ -208,11 +221,50 @@ int htool_payload_erase(const struct htool_invocation* inv) {
   uint32_t length = 0;
   uint32_t chunk_size = 0;
   bool full = false;
+  bool static_only = false;
+  bool show_stats = false;
+  const char* image_file = "";
   if (htool_get_param_u32(inv, "start", &start) ||
       htool_get_param_u32(inv, "length", &length) ||
       htool_get_param_u32(inv, "chunk_size", &chunk_size) ||
-      htool_get_param_bool(inv, "full", &full)) {
+      htool_get_param_bool(inv, "full", &full) ||
+      htool_get_param_bool(inv, "static", &static_only) ||
+      htool_get_param_bool(inv, "stats", &show_stats) ||
+      htool_get_param_string(inv, "image", &image_file)) {
     return -1;
+  }
+
+  if (static_only || strlen(image_file) > 0) {
+    if (strlen(image_file) == 0) {
+      fprintf(stderr, "--static requires --image=<source-file>\n");
+      return -1;
+    }
+    int fd = open(image_file, O_RDONLY, 0);
+    if (fd == -1) {
+      fprintf(stderr, "Error opening file %s: %s\n", image_file,
+              strerror(errno));
+      return -1;
+    }
+    struct stat statbuf;
+    if (fstat(fd, &statbuf) != 0 || statbuf.st_size <= 0 ||
+        (uint64_t)statbuf.st_size > UINT32_MAX) {
+      fprintf(stderr, "Invalid image file %s\n", image_file);
+      close(fd);
+      return -1;
+    }
+    struct libhoth_payload_stage_stats stats;
+    memset(&stats, 0, sizeof(stats));
+    libhoth_error err = libhoth_payload_update_erase_static_fd(
+        dev, fd, (size_t)statbuf.st_size, chunk_size, &stats);
+    close(fd);
+    if (show_stats) {
+      print_stage_stats(&stats);
+    }
+    if (err != HOTH_SUCCESS) {
+      htool_report_error("payload_update erase --static", err);
+      return -1;
+    }
+    return 0;
   }
 
   if (full) {
@@ -227,7 +279,8 @@ int htool_payload_erase(const struct htool_invocation* inv) {
   }
 
   if (length == 0) {
-    fprintf(stderr, "Must specify --start and --length, or --full\n");
+    fprintf(stderr,
+            "Must specify --start and --length, --full, or --static --image\n");
     return -1;
   }
 

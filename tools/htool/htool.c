@@ -1360,7 +1360,8 @@ static const struct htool_cmd CMDS[] = {
     },
     {
         .verbs = (const char*[]){"payload", "erase", NULL},
-        .desc = "Erase a range or the full staging partition.",
+        .desc = "Erase a range, full partition, or CR51 static regions on the "
+                "staging side.",
         .params =
             (const struct htool_param[]){
                 {HTOOL_FLAG_VALUE, .ch = 's', .name = "start",
@@ -1372,6 +1373,13 @@ static const struct htool_cmd CMDS[] = {
                  .desc = "Max erase chunk size in bytes (0 = default)."},
                 {HTOOL_FLAG_BOOL, .name = "full", .default_value = "false",
                  .desc = "Erase the entire staging partition."},
+                {HTOOL_FLAG_BOOL, .name = "static", .default_value = "false",
+                 .desc = "Erase only CR51 static and non-0xFF regions from "
+                         "--image (guarded by descriptor uniqueness check)."},
+                {HTOOL_FLAG_VALUE, .ch = 'i', .name = "image",
+                 .default_value = "", .desc = "Image path used with --static."},
+                {HTOOL_FLAG_BOOL, .name = "stats", .default_value = "false",
+                 .desc = "Print erase statistics to stderr."},
                 {}},
         .func = htool_payload_erase,
     },
