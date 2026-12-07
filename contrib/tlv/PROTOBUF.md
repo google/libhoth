@@ -213,7 +213,7 @@ pub fn proto_to_tlv(
 
 // Helper that serializes a Rust Protobuf struct and encodes it to TLV.
 pub fn message_to_tlv<M: protobuf::Message>(
-    info: &DescriptorInfo,
+    desc_set: &FileDescriptorSet,
     message: &M,
 ) -> Result<Vec<u32>, ProtoConvError>;
 ```
