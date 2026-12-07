@@ -2398,6 +2398,13 @@ static const struct htool_cmd CMDS[] = {
                 {}},
         .func = htool_mauv_update,
     },
+    {
+        .verbs = (const char*[]){"mauv", "result", NULL},
+        .desc = "Show ROM_EXT's result of the last MAUV update (read after "
+                "the RoT reboots).",
+        .params = (const struct htool_param[]){{}},
+        .func = htool_mauv_result,
+    },
 
     {
         .verbs = (const char*[]){"tpm", "get_mode", NULL},
