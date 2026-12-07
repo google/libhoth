@@ -16,6 +16,29 @@ cc_library(
 )
 
 cc_library(
+    name = "htool_authz_command",
+    srcs = ["htool_authz_command.c"],
+    hdrs = ["htool_authz_command.h"],
+    deps = [
+        ":host_commands",
+        "//host/protocol:chipinfo",
+    ],
+)
+
+cc_test(
+    name = "htool_authz_command_test",
+    srcs = ["htool_authz_command_test.cc"],
+    deps = [
+        ":host_commands",
+        ":htool_authz_command",
+        "//host/protocol:chipinfo",
+        "//host/transports:libhoth_device",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "srtm",
     srcs = ["htool_srtm.c"],
     hdrs = ["htool_srtm.h"],
