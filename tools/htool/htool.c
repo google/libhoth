@@ -298,7 +298,7 @@ static int command_authz_host_command_build(
     htool_report_error("chipinfo", err);
     return -1;
   }
-  if (chipinfo_resp.version != 0) {
+  if (chipinfo_resp.version != 0 && chipinfo_resp.version != 1) {
     fprintf(stderr, "Unsupported chipinfo version: %u\n",
             chipinfo_resp.version);
     return -1;
@@ -314,10 +314,47 @@ static int command_authz_host_command_build(
     return -1;
   }
 
-  struct hoth_authorized_command_request request = authz_command_build_request(
-      chipinfo_resp.data.hoth_device_id.hardware_identity, opcode,
-      nonce_resp.supported_key_info, nonce_resp.nonce);
-  authz_command_print_request(&request);
+  uint8_t request[LIBHOTH_MAX_MAILBOX_SIZE - sizeof(struct hoth_host_request)];
+  size_t request_len = 0;
+  int status = -1;
+  if (chipinfo_resp.version == 1) {
+    // OpenTitan / EarlGrey: prefer GET_CHIP_UNIQUE_ID, which returns the
+    // canonical unreversed "C_ID" TLV directly. Fall back to reversing the
+    // deprecated CHIP_INFO bytes if GET_CHIP_UNIQUE_ID is unavailable.
+    uint8_t chip_id_tlv_buf[256];
+    size_t chip_id_tlv_len = 0;
+    err = libhoth_hostcmd_exec(
+        dev,
+        HOTH_CMD_BOARD_SPECIFIC_BASE + HOTH_PRV_CMD_HOTH_GET_CHIP_UNIQUE_ID,
+        /*version=*/0, NULL, 0, chip_id_tlv_buf, sizeof(chip_id_tlv_buf),
+        &chip_id_tlv_len);
+    if (err == HOTH_SUCCESS) {
+      uint32_t chip_family = HOTH_CHIP_FAMILY_UNKNOWN;
+      const uint8_t* chip_id = NULL;
+      size_t chip_id_len = 0;
+      if (authz_command_parse_chip_id_tlv(chip_id_tlv_buf, chip_id_tlv_len,
+                                          &chip_family, &chip_id,
+                                          &chip_id_len) != 0) {
+        return -1;
+      }
+      status = authz_command_build_request_tlv(
+          chip_family, chip_id, chip_id_len, opcode, nonce_resp.nonce, request,
+          sizeof(request), &request_len);
+    } else {
+      status = authz_command_build_request(
+          &chipinfo_resp, opcode, nonce_resp.supported_key_info,
+          nonce_resp.nonce, request, sizeof(request), &request_len);
+    }
+  } else {
+    status = authz_command_build_request(
+        &chipinfo_resp, opcode, nonce_resp.supported_key_info, nonce_resp.nonce,
+        request, sizeof(request), &request_len);
+  }
+  if (status != 0) {
+    return -1;
+  }
+
+  authz_command_print_request(request, request_len);
   return 0;
 }
 
@@ -332,15 +369,18 @@ static int command_authz_host_command_send(const struct htool_invocation* inv) {
     return -1;
   }
 
-  struct hoth_authorized_command_request request;
-  int status = authz_command_hex_to_struct(command_hex, &request);
+  uint8_t request[LIBHOTH_MAX_MAILBOX_SIZE - sizeof(struct hoth_host_request)];
+  size_t request_len = 0;
+  uint8_t cmd_version = 0;
+  int status = authz_command_hex_to_struct(
+      command_hex, request, sizeof(request), &request_len, &cmd_version);
   if (status != 0) {
     return -1;
   }
 
   libhoth_error err = libhoth_hostcmd_exec(
       dev, HOTH_CMD_BOARD_SPECIFIC_BASE + HOTH_PRV_CMD_HOTH_AUTHZ_COMMAND,
-      /*version=*/0, &request, sizeof(request), NULL, 0, NULL);
+      cmd_version, request, request_len, NULL, 0, NULL);
   if (err != HOTH_SUCCESS) {
     htool_report_error("authz command", err);
     return -1;

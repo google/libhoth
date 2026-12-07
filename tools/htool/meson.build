@@ -82,6 +82,36 @@ gmock_dep = dependency('gmock', main: false, disabler: true, required: get_optio
 
 if gtest_dep.found() and gmock_dep.found()
     test(
+        'htool_authz_command_test_asan',
+        executable(
+            'htool_authz_command_test_asan_exe',
+            sources: [
+                'htool_authz_command.h',
+                'htool_authz_command.c',
+                'htool_authz_command_test.cc',
+            ],
+            include_directories: incdir,
+            dependencies: [gtest_dep, gmock_dep],
+            c_args: ['-fsanitize=address'],
+            cpp_args: ['-fsanitize=address'],
+            link_args: ['-fsanitize=address'],
+        ),
+    )
+    test(
+        'htool_authz_command_test',
+        executable(
+            'htool_authz_command_test_exe',
+            sources: [
+                'htool_authz_command.h',
+                'htool_authz_command.c',
+                'htool_authz_command_test.cc',
+            ],
+            include_directories: incdir,
+            dependencies: [gtest_dep, gmock_dep],
+        ),
+    )
+
+    test(
         'htool_provisioning_test_asan',
         executable(
             'htool_provisioning_test_asan_exe',
