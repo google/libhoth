@@ -1,5 +1,7 @@
 #include "protocol/test/libhoth_device_mock.h"
 
+#include <cstring>
+
 static libhoth_error send(struct libhoth_device* dev, const void* request,
                           size_t request_size) {
   LibHothDeviceMock* mock = (LibHothDeviceMock*)dev->user_ctx;
@@ -20,6 +22,7 @@ static libhoth_error reconnect(struct libhoth_device* dev) {
 }
 
 LibHothTest::LibHothTest() {
+  std::memset(&hoth_dev_, 0, sizeof(hoth_dev_));
   hoth_dev_.user_ctx = &mock_;
   hoth_dev_.send = send;
   hoth_dev_.receive = receive;

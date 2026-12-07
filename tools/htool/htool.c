@@ -1276,14 +1276,30 @@ static const struct htool_cmd CMDS[] = {
                 {HTOOL_FLAG_BOOL, 'd', "descriptor", "false",
                  .desc = "Verify only the image descriptor "
                          "(PAYLOAD_UPDATE_VERIFY_DESCRIPTOR)."},
+                {HTOOL_FLAG_BOOL, 'a', "auto", "false",
+                 .desc = "Try descriptor verify first and fall back to full "
+                         "verify if unsupported."},
                 {}},
         .func = htool_payload_update_verify,
     },
     {
         .verbs = (const char*[]){"payload", "status", NULL},
         .desc = "Show payload status",
-        .params = (const struct htool_param[]){{}},
+        .params =
+            (const struct htool_param[]){
+                {HTOOL_FLAG_BOOL, 'c', "combined", "false",
+                 .desc = "Include next_half/persistent_half from "
+                         "PAYLOAD_UPDATE_GET_STATUS."},
+                {HTOOL_FLAG_BOOL, 'k', "kv", "false",
+                 .desc = "Output combined status as key=value pairs."},
+                {}},
         .func = htool_payload_status,
+    },
+    {
+        .verbs = (const char*[]){"payload", "size", NULL},
+        .desc = "Print staging payload partition size in bytes.",
+        .params = (const struct htool_param[]){{}},
+        .func = htool_payload_size,
     },
     {
         .verbs = (const char*[]){"payload", "update", NULL},
@@ -1299,9 +1315,44 @@ static const struct htool_cmd CMDS[] = {
         .func = htool_payload_update,
     },
     {
+        .verbs = (const char*[]){"payload", "stage", NULL},
+        .desc = "Stage a Titan image into the inactive flash slot without "
+                "calling PAYLOAD_UPDATE_FINALIZE.",
+        .params =
+            (const struct htool_param[]){
+                {HTOOL_POSITIONAL, .name = "source-file"},
+                {HTOOL_FLAG_VALUE, 'e', "erase_mode", "static",
+                 .desc = "Erase mode: static, full, or skip."},
+                {HTOOL_FLAG_VALUE, 'w', "write_mode", "auto",
+                 .desc = "Write strategy: auto, send-payload, or blind."},
+                {HTOOL_FLAG_VALUE, 'v', "verify", "auto",
+                 .desc = "Post-write verify: auto, descriptor, full, or none."},
+                {HTOOL_FLAG_VALUE, .name = "erase_chunk_size",
+                 .default_value = "2097152",
+                 .desc = "Max erase chunk size in bytes (default 2 MiB)."},
+                {HTOOL_FLAG_VALUE, .name = "write_chunk_size",
+                 .default_value = "960",
+                 .desc = "Max write chunk size in bytes (default 960)."},
+                {HTOOL_FLAG_VALUE, .name = "write_align", .default_value = "64",
+                 .desc = "Write chunk alignment in bytes (default 64)."},
+                {HTOOL_FLAG_BOOL, 'b', "binary", "false",
+                 .desc = "Stage a raw binary without CR51 descriptor checks."},
+                {HTOOL_FLAG_BOOL, .name = "stats", .default_value = "false",
+                 .desc = "Print byte, RPC, and timing statistics to stderr."},
+                {}},
+        .func = htool_payload_stage,
+    },
+    {
         .verbs = (const char*[]){"payload", "confirm", NULL},
         .desc = "Finish a payload update confirmation.",
-        .params = (const struct htool_param[]){{}},
+        .params =
+            (const struct htool_param[]){
+                {HTOOL_FLAG_VALUE, 'c', "cookie", "0",
+                 .desc = "Optional 64-bit confirmation cookie."},
+                {HTOOL_FLAG_BOOL, .name = "ignore_no_pending",
+                 .default_value = "false",
+                 .desc = "Treat NO_PENDING_PAYLOAD (0xD004) as success."},
+                {}},
         .func = htool_payload_update_confirm,
     },
     {
@@ -1337,13 +1388,26 @@ static const struct htool_cmd CMDS[] = {
     },
     {
         .verbs = (const char*[]){"payload", "erase", NULL},
-        .desc = "Erase a range on the staging side.",
+        .desc = "Erase a range, full partition, or CR51 static regions on the "
+                "staging side.",
         .params =
             (const struct htool_param[]){
                 {HTOOL_FLAG_VALUE, .ch = 's', .name = "start",
+                 .default_value = "0",
                  .desc = "start address of the range to erase"},
                 {HTOOL_FLAG_VALUE, .ch = 'n', .name = "length",
-                 .desc = "length of the range"},
+                 .default_value = "0", .desc = "length of the range"},
+                {HTOOL_FLAG_VALUE, .name = "chunk_size", .default_value = "0",
+                 .desc = "Max erase chunk size in bytes (0 = default)."},
+                {HTOOL_FLAG_BOOL, .name = "full", .default_value = "false",
+                 .desc = "Erase the entire staging partition."},
+                {HTOOL_FLAG_BOOL, .name = "static", .default_value = "false",
+                 .desc = "Erase only CR51 static and non-0xFF regions from "
+                         "--image (guarded by descriptor uniqueness check)."},
+                {HTOOL_FLAG_VALUE, .ch = 'i', .name = "image",
+                 .default_value = "", .desc = "Image path used with --static."},
+                {HTOOL_FLAG_BOOL, .name = "stats", .default_value = "false",
+                 .desc = "Print erase statistics to stderr."},
                 {}},
         .func = htool_payload_erase,
     },
@@ -1351,10 +1415,19 @@ static const struct htool_cmd CMDS[] = {
         .verbs = (const char*[]){"payload", "activate", NULL},
         .desc = "Activate a payload side for next boot.",
         .params =
-            (const struct htool_param[]){{HTOOL_FLAG_VALUE, 's', "side",
-                                          .desc = "Side to activate (A or B)"},
-                                         {}},
+            (const struct htool_param[]){
+                {HTOOL_FLAG_VALUE, 's', "side",
+                 .desc = "Side to activate (A, B, staging, or active)"},
+                {HTOOL_FLAG_BOOL, 'p', "persistent", "true",
+                 .desc = "Persist the selected side across resets."},
+                {}},
         .func = htool_payload_activate,
+    },
+    {
+        .verbs = (const char*[]){"payload", "deactivate", NULL},
+        .desc = "Deactivate the staging side by re-activating the active side.",
+        .params = (const struct htool_param[]){{}},
+        .func = htool_payload_deactivate,
     },
     {
         .verbs = (const char*[]){"payload", "info", "all", NULL},

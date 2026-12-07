@@ -131,3 +131,21 @@ TEST_F(LibHothTest, image_type_string) {
   EXPECT_THAT(libhoth_image_type_string(3), StrEq("Test"));
   EXPECT_THAT(libhoth_image_type_string(125), StrEq("(unknown image_type)"));
 }
+
+TEST_F(LibHothTest, payload_validation_failure_reason_strings) {
+  EXPECT_THAT(libhoth_payload_validation_failure_reason_string(
+                  PAYLOAD_VALIDATION_ERROR_IMAGE_TYPE_DISALLOWED),
+              StrEq("Image Type Disallowed"));
+  EXPECT_THAT(libhoth_payload_validation_failure_reason_string(
+                  PAYLOAD_VALIDATION_PENDING),
+              StrEq("Validation Pending"));
+  EXPECT_THAT(libhoth_payload_validation_failure_reason_string(
+                  PAYLOAD_VALIDATION_ERROR_MULTIPLE_DESCRIPTORS_FOUND),
+              StrEq("Multiple Descriptors Found"));
+  EXPECT_THAT(
+      libhoth_payload_validation_failure_reason_string(
+          PAYLOAD_VALIDATION_ERROR_KEY_ROT_NO_MATCHING_KEY_OR_HASH_FOUND),
+      StrEq("Key Rotation No Matching Key or Hash Found"));
+  EXPECT_THAT(libhoth_payload_validation_failure_reason_string(99),
+              StrEq("(unknown payload_validation_failure_reason)"));
+}
