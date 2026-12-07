@@ -275,8 +275,13 @@ struct hoth_params_console_read_v1 {
 #define AUTHORIZED_COMMAND_SIGNATURE_SIZE 64
 #define AUTHORIZED_COMMAND_NONCE_SIZE 32
 #define AUTHORIZED_COMMAND_VERSION 1
+#define AUTHORIZED_COMMAND_VERSION_2 2
 
 #define HOTH_PRV_CMD_HOTH_GET_AUTHZ_COMMAND_NONCE 0x0035
+
+// Returns a "C_ID" TLV (struct hoth_tlv_chip_id) with the canonical unreversed
+// chip ID bytes.
+#define HOTH_PRV_CMD_HOTH_GET_CHIP_UNIQUE_ID 0x0058
 
 struct hoth_authorized_command_get_nonce_response {
   uint32_t nonce[AUTHORIZED_COMMAND_NONCE_SIZE / sizeof(uint32_t)];
@@ -293,6 +298,61 @@ struct hoth_authorized_command_request {
   uint32_t nonce[AUTHORIZED_COMMAND_NONCE_SIZE / sizeof(uint32_t)];
   uint32_t opcode;
   uint32_t arg_bytes[];
+} __attribute__((packed, aligned(4)));
+
+// FourCC tags (little-endian) for v2 TLV-encoded authorized command requests.
+#define HOTH_TLV_TAG_SACR 0x52434153u  // "SACR": SignedAuthorizedCommandRequest
+#define HOTH_TLV_TAG_ACMD 0x444d4341u  // "ACMD": EcAuthorizedCommandRequest
+#define HOTH_TLV_TAG_C_ID 0x44495f43u  // "C_ID": ChipId
+#define HOTH_TLV_TAG_ARGS 0x53475241u  // "ARGS": Args
+#define HOTH_TLV_TAG_SIGC 0x43474953u  // "SIGC": SignatureContainer
+
+enum hoth_chip_family {
+  HOTH_CHIP_FAMILY_UNKNOWN = 0,
+  HOTH_CHIP_FAMILY_HOTH = 1,
+  HOTH_CHIP_FAMILY_OPENTITAN = 2,
+};
+
+// Common 8-byte prefix for all TLV objects (4-byte aligned, little-endian).
+// TLV payloads are zero-padded to a 32-bit word boundary so subsequent TLV
+// tags remain 4-byte aligned. Unpadded payload byte length is:
+//   (word_len * 4) - (flags & HOTH_TLV_FLAGS_PADDING_MASK)
+struct hoth_tlv_header {
+  uint32_t tag;
+  uint16_t word_len;
+  uint8_t reserved;
+  uint8_t flags;
+} __attribute__((packed, aligned(4)));
+
+#define HOTH_TLV_FLAGS_PADDING_MASK 0x03u
+
+// Rounds a byte length up to the nearest 4-byte boundary.
+#define HOTH_TLV_ALIGN4(byte_len) (((size_t)(byte_len) + 3u) & ~((size_t)3u))
+
+// Computes the 32-bit word length (rounded up) for a payload byte length.
+#define HOTH_TLV_WORD_LEN(byte_len) \
+  ((uint16_t)(HOTH_TLV_ALIGN4(byte_len) / sizeof(uint32_t)))
+
+// Computes the trailing padding bytes (0..3) added when rounding a payload byte
+// length up to a 4-byte boundary.
+#define HOTH_TLV_PADDING_BYTES(byte_len) \
+  ((uint8_t)(HOTH_TLV_ALIGN4(byte_len) - (size_t)(byte_len)))
+
+// "C_ID" TLV carrying the device's chip family and unreversed chip ID bytes.
+struct hoth_tlv_chip_id {
+  struct hoth_tlv_header header;
+  uint32_t chip_family;
+  uint8_t chip_id[];
+} __attribute__((packed, aligned(4)));
+
+// "ACMD" TLV container for v2 authorized command requests.
+// `extra` holds 4-byte-aligned child TLVs (such as "C_ID" and optional "ARGS").
+struct hoth_authorized_command_request_tlv {
+  struct hoth_tlv_header header;
+  uint32_t version;
+  uint32_t opcode;
+  uint32_t nonce[AUTHORIZED_COMMAND_NONCE_SIZE / sizeof(uint32_t)];
+  uint8_t extra[];
 } __attribute__((packed, aligned(4)));
 
 #define MAILBOX_SIZE 1024
