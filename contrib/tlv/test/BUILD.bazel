@@ -14,7 +14,7 @@
 
 load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@protobuf//rust:defs.bzl", "rust_proto_library")
-load("//contrib/tlv:rules.bzl", "tlv_codegen")
+load("//contrib/tlv:rules.bzl", "tlv_codegen", "tlv_proto_descriptor")
 
 proto_library(
     name = "soc_proto",
@@ -48,6 +48,12 @@ rust_proto_library(
     deps = [":edge_cases_proto"],
 )
 
+tlv_proto_descriptor(
+    name = "edge_cases_descriptor",
+    proto = ":edge_cases_proto",
+    visibility = ["//visibility:public"],
+)
+
 proto_library(
     name = "bad_proto",
     srcs = ["bad.proto"],
@@ -62,6 +68,12 @@ rust_proto_library(
     tags = ["manual"],
     visibility = ["//visibility:public"],
     deps = [":bad_proto"],
+)
+
+tlv_proto_descriptor(
+    name = "bad_descriptor",
+    proto = ":bad_proto",
+    visibility = ["//visibility:public"],
 )
 
 tlv_codegen(

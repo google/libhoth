@@ -1761,11 +1761,9 @@ fn disambiguate_candidate<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protobuf::Parse;
 
-    fn get_bad_desc_set() -> descriptor_rust_proto::FileDescriptorSet {
-        const BYTES: &[u8] = include_bytes!(env!("BAD_PROTO_DESCRIPTOR_SET"));
-        descriptor_rust_proto::FileDescriptorSet::parse(BYTES).unwrap()
+    fn get_bad_desc_set() -> &'static descriptor_rust_proto::FileDescriptorSet {
+        bad_descriptor::descriptor_set()
     }
 
     fn find_msg_descriptor<'a>(
@@ -1785,8 +1783,8 @@ mod tests {
     #[test]
     fn test_unaligned_offset() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageUnalignedOffset");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageUnalignedOffset");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         // Assert un-prefixed error message
         assert_eq!(
@@ -1798,8 +1796,8 @@ mod tests {
     #[test]
     fn test_overlapping_fields() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageOverlappingFields");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageOverlappingFields");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1810,8 +1808,8 @@ mod tests {
     #[test]
     fn test_missing_offset() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageMissingOffset");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageMissingOffset");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1822,8 +1820,8 @@ mod tests {
     #[test]
     fn test_missing_type_option() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageMissingTypeOption");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageMissingTypeOption");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1834,8 +1832,8 @@ mod tests {
     #[test]
     fn test_invalid_type_option() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageInvalidTypeOption");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageInvalidTypeOption");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1846,8 +1844,8 @@ mod tests {
     #[test]
     fn test_unsupported_field_type() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageUnsupportedFieldType");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageUnsupportedFieldType");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1858,8 +1856,8 @@ mod tests {
     #[test]
     fn test_standalone_bool() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageStandaloneBool");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageStandaloneBool");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1870,8 +1868,8 @@ mod tests {
     #[test]
     fn test_signedness_mismatch_signed_to_unsigned() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageSignednessMismatchSignedToUnsigned");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageSignednessMismatchSignedToUnsigned");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1882,8 +1880,8 @@ mod tests {
     #[test]
     fn test_signedness_mismatch_unsigned_to_signed() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageSignednessMismatchUnsignedToSigned");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageSignednessMismatchUnsignedToSigned");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1894,8 +1892,8 @@ mod tests {
     #[test]
     fn test_float_to_integer_mismatch() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageFloatToIntegerMismatch");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageFloatToIntegerMismatch");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1906,8 +1904,8 @@ mod tests {
     #[test]
     fn test_integer_to_float_mismatch() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageIntegerToFloatMismatch");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageIntegerToFloatMismatch");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1918,8 +1916,8 @@ mod tests {
     #[test]
     fn test_boolean_array() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageBooleanArray");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageBooleanArray");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1930,8 +1928,8 @@ mod tests {
     #[test]
     fn test_repeated_field_with_offset() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageRepeatedFieldWithOffset");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageRepeatedFieldWithOffset");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1942,8 +1940,8 @@ mod tests {
     #[test]
     fn test_oneof_field_with_offset() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageOneofFieldWithOffset");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageOneofFieldWithOffset");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1954,8 +1952,8 @@ mod tests {
     #[test]
     fn test_missing_bit_range() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageMissingBitRange");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageMissingBitRange");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1966,8 +1964,8 @@ mod tests {
     #[test]
     fn test_offset_or_size_in_bit_packed() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageOffsetOrSizeInBitPacked");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageOffsetOrSizeInBitPacked");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1978,8 +1976,8 @@ mod tests {
     #[test]
     fn test_bit_range_on_non_packable_type() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageBitRangeOnNonPackableType");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageBitRangeOnNonPackableType");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1990,8 +1988,8 @@ mod tests {
     #[test]
     fn test_invalid_bit_range_format() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageInvalidBitRangeFormat");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageInvalidBitRangeFormat");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2002,8 +2000,8 @@ mod tests {
     #[test]
     fn test_invalid_bit_range_order() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageInvalidBitRangeOrder");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageInvalidBitRangeOrder");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2014,8 +2012,8 @@ mod tests {
     #[test]
     fn test_overlapping_bits() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageOverlappingBits");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageOverlappingBits");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2026,8 +2024,8 @@ mod tests {
     #[test]
     fn test_nested_message_not_packable() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageNestedMessageNotPackable");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageNestedMessageNotPackable");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2038,8 +2036,8 @@ mod tests {
     #[test]
     fn test_overlap_fixed_sub_message() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageOverlapFixedSubMessage");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageOverlapFixedSubMessage");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2050,8 +2048,8 @@ mod tests {
     #[test]
     fn test_overlap_bit_packed() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageOverlapBitPacked");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageOverlapBitPacked");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2062,8 +2060,8 @@ mod tests {
     #[test]
     fn test_bit_packed_width_exceeded() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageBitPackedWidthExceeded");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageBitPackedWidthExceeded");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2074,8 +2072,8 @@ mod tests {
     #[test]
     fn test_invalid_bit_packed_type() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageInvalidBitPackedType");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageInvalidBitPackedType");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2086,8 +2084,8 @@ mod tests {
     #[test]
     fn test_bit_packed_as_tlv() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageBitPackedAsTlv");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageBitPackedAsTlv");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2098,8 +2096,8 @@ mod tests {
     #[test]
     fn test_bit_packed_with_fourcc() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageBitPackedWithFourcc");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageBitPackedWithFourcc");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2110,8 +2108,8 @@ mod tests {
     #[test]
     fn test_unaligned_bit_packed() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageUnalignedBitPacked");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageUnalignedBitPacked");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2122,8 +2120,8 @@ mod tests {
     #[test]
     fn test_unaligned_nested_struct() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageUnalignedNestedStruct");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageUnalignedNestedStruct");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2134,8 +2132,8 @@ mod tests {
     #[test]
     fn test_zero_size_inline_string() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageZeroSizeInlineString");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageZeroSizeInlineString");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2146,8 +2144,8 @@ mod tests {
     #[test]
     fn test_nested_message_in_bit_packed() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageNestedMessageInBitPacked");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageNestedMessageInBitPacked");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2158,8 +2156,8 @@ mod tests {
     #[test]
     fn test_float_in_bit_packed() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageFloatInBitPacked");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageFloatInBitPacked");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2170,8 +2168,8 @@ mod tests {
     #[test]
     fn test_type_in_bit_packed() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageTypeInBitPacked");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageTypeInBitPacked");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2180,14 +2178,11 @@ mod tests {
     }
     #[test]
     fn test_name_collision_resolution() {
-        // Reconstruct FileDescriptorSet from the edge_cases DescriptorInfo
-        let info = &edge_cases_rust_proto::__unstable::CONTRIB_TLV_TEST_EDGE_CASES_DESCRIPTOR_INFO;
-
-        let desc_set = collect_descriptor_set(info).expect("Failed to collect descriptor set");
+        let desc_set = edge_cases_descriptor::descriptor_set();
 
         // 1. Resolve using the fully-qualified name of the nested message
         let nested_desc = find_message_descriptor(
-            &desc_set,
+            desc_set,
             "openprot.tlv.test.edge_cases.MessageCollisionContainer.PackedRegister",
         )
         .expect("Failed to find nested MessageCollisionContainer.PackedRegister");
@@ -2201,7 +2196,7 @@ mod tests {
 
         // 2. Resolve using the fully-qualified name of the top-level message
         let top_desc =
-            find_message_descriptor(&desc_set, "openprot.tlv.test.edge_cases.PackedRegister")
+            find_message_descriptor(desc_set, "openprot.tlv.test.edge_cases.PackedRegister")
                 .expect("Failed to find top-level PackedRegister");
 
         // The top-level message has fields: 'enabled', 'mode', 'status', 'val'
@@ -2215,8 +2210,8 @@ mod tests {
     #[test]
     fn test_unaligned_inline_string() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageUnalignedInlineString");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageUnalignedInlineString");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2227,8 +2222,8 @@ mod tests {
     #[test]
     fn test_unaligned_inline_bytes() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageUnalignedInlineBytes");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageUnalignedInlineBytes");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2254,8 +2249,8 @@ mod tests {
     #[test]
     fn test_missing_tlv_fourcc_sub() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageWithMissingFourccSub");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageWithMissingFourccSub");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2266,8 +2261,8 @@ mod tests {
     #[test]
     fn test_duplicate_tlv_tag() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageWithDuplicateTlvTags");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageWithDuplicateTlvTags");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2278,9 +2273,9 @@ mod tests {
     #[test]
     fn test_circular_dependency() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "CircularA");
+        let msg = find_msg_descriptor(desc_set, "CircularA");
         let err = msg
-            .tlv_layout_with_name("openprot.tlv.test.bad.CircularA", &desc_set)
+            .tlv_layout_with_name("openprot.tlv.test.bad.CircularA", desc_set)
             .unwrap_err();
 
         assert_eq!(
@@ -2292,8 +2287,8 @@ mod tests {
     #[test]
     fn test_multiple_extra_data_fields() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageMultipleExtraDataFields");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageMultipleExtraDataFields");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2304,8 +2299,8 @@ mod tests {
     #[test]
     fn test_extra_data_with_sub_tlvs() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageExtraDataWithSubTlvs");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageExtraDataWithSubTlvs");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2316,8 +2311,8 @@ mod tests {
     #[test]
     fn test_extra_data_on_invalid_type() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageExtraDataOnInvalidType");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageExtraDataOnInvalidType");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2328,8 +2323,8 @@ mod tests {
     #[test]
     fn test_extra_data_with_offset() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageExtraDataWithOffset");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageExtraDataWithOffset");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2340,8 +2335,8 @@ mod tests {
     #[test]
     fn test_repeated_extra_data() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageRepeatedExtraData");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageRepeatedExtraData");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2352,8 +2347,8 @@ mod tests {
     #[test]
     fn test_oneof_extra_data() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageOneofExtraData");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageOneofExtraData");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2364,8 +2359,8 @@ mod tests {
     #[test]
     fn test_extra_data_missing_type_option() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageExtraDataMissingType");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageExtraDataMissingType");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -2376,8 +2371,8 @@ mod tests {
     #[test]
     fn test_extra_data_unsupported_type() {
         let desc_set = get_bad_desc_set();
-        let msg = find_msg_descriptor(&desc_set, "MessageExtraDataUnsupportedType");
-        let err = msg.tlv_layout(&desc_set).unwrap_err();
+        let msg = find_msg_descriptor(desc_set, "MessageExtraDataUnsupportedType");
+        let err = msg.tlv_layout(desc_set).unwrap_err();
 
         assert_eq!(
             err.to_string(),
