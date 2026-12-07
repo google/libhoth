@@ -95,7 +95,7 @@ mod tests {
         });
 
         let tlv_words = mutask_tlv_proto_conv::message_to_tlv(
-            &key_rotation_rust_proto::__unstable::CONTRIB_OPENPROT_PROTO_KEY_ROTATION_DESCRIPTOR_INFO,
+            key_rotation_descriptor::descriptor_set(),
             &signed_desc,
         )
         .expect("Failed to convert SignedDescriptor to TLV");
@@ -171,7 +171,7 @@ mod tests {
         });
 
         let tlv_words = mutask_tlv_proto_conv::message_to_tlv(
-            &key_rotation_rust_proto::__unstable::CONTRIB_OPENPROT_PROTO_KEY_ROTATION_DESCRIPTOR_INFO,
+            key_rotation_descriptor::descriptor_set(),
             &sealed_desc,
         )
         .expect("Failed to convert SealedDescriptor to TLV");

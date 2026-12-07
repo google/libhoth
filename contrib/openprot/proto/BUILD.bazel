@@ -15,7 +15,7 @@
 load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@protobuf//rust:defs.bzl", "rust_proto_library")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
-load("//contrib/tlv:rules.bzl", "tlv_codegen")
+load("//contrib/tlv:rules.bzl", "tlv_codegen", "tlv_proto_descriptor")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -109,6 +109,12 @@ rust_proto_library(
     deps = [":key_rotation_proto"],
 )
 
+tlv_proto_descriptor(
+    name = "key_rotation_descriptor",
+    proto = ":key_rotation_proto",
+    visibility = ["//visibility:public"],
+)
+
 tlv_codegen(
     name = "key_rotation_tlv",
     src = "key_rotation_tlv.rs",
@@ -145,6 +151,7 @@ rust_test(
         ":chipid_rust_proto",
         ":crypto_rust_proto",
         ":identity_rust_proto",
+        ":key_rotation_descriptor",
         ":key_rotation_rust_proto",
         "//contrib/tlv:proto_conv",
         "@protobuf//rust:protobuf",

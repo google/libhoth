@@ -75,8 +75,10 @@ rust_test(
     crate = ":proto_conv",
     edition = "2024",
     deps = [
+        "//contrib/tlv/test:edge_cases_descriptor",
         "//contrib/tlv/test:edge_cases_rust_proto",
         "//contrib/tlv/test:edge_cases_tlv",
+        "//contrib/tlv/test:soc_descriptor",
         "//contrib/tlv/test:soc_rust_proto",
         "//contrib/tlv/test:soc_tlv",
         "//third_party:bstr",

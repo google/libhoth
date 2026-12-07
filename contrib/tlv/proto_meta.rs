@@ -17,7 +17,6 @@ use descriptor_rust_proto::FieldDescriptorProtoView;
 use mutask_proto_reader::ProtoReader;
 use mutask_proto_reader::Record;
 use mutask_proto_reflect::TypeExt;
-use protobuf::Parse;
 use protobuf::Serialize;
 
 const TLV_FOURCC_OPTION_NUMBER: u32 = 12345;
@@ -28,38 +27,8 @@ const TYPE_OPTION_NUMBER: u32 = 12346;
 const BIT_RANGE_OPTION_NUMBER: u32 = 12347;
 const EXTRA_DATA_OPTION_NUMBER: u32 = 12348;
 
-pub use ::protobuf::__internal::runtime::__unstable::DescriptorInfo;
 /// Re-export the Type enum so clients of proto_meta can easily use it.
 pub use descriptor_rust_proto::field_descriptor_proto::Type;
-
-/// Recursively parses a `DescriptorInfo` dependency tree into a strongly-typed `FileDescriptorSet`.
-pub fn collect_descriptor_set(
-    info: &DescriptorInfo,
-) -> Option<descriptor_rust_proto::FileDescriptorSet> {
-    fn inner(
-        info: &DescriptorInfo,
-        set: &mut descriptor_rust_proto::FileDescriptorSet,
-        visited: &mut std::collections::HashSet<*const DescriptorInfo>,
-    ) -> Option<()> {
-        let ptr = info as *const _;
-        if !visited.insert(ptr) {
-            return Some(());
-        }
-
-        let file_proto = descriptor_rust_proto::FileDescriptorProto::parse(info.descriptor).ok()?;
-        set.file_mut().push(file_proto);
-
-        for dep in info.deps {
-            inner(dep, set, visited)?;
-        }
-        Some(())
-    }
-
-    let mut set = descriptor_rust_proto::FileDescriptorSet::new();
-    let mut visited = std::collections::HashSet::new();
-    inner(info, &mut set, &mut visited)?;
-    Some(set)
-}
 
 pub trait NameStrExt {
     fn name_str(&self) -> &str;

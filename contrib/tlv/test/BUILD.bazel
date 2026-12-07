@@ -32,6 +32,12 @@ rust_proto_library(
     deps = [":soc_proto"],
 )
 
+tlv_proto_descriptor(
+    name = "soc_descriptor",
+    proto = ":soc_proto",
+    visibility = ["//visibility:public"],
+)
+
 proto_library(
     name = "edge_cases_proto",
     srcs = ["edge_cases.proto"],
