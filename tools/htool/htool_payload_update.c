@@ -206,12 +206,14 @@ static void print_stage_stats(const struct libhoth_payload_stage_stats* s) {
           " skipped_ff_bytes=%" PRIu64 " erase_rpcs=%" PRIu32
           " write_rpcs=%" PRIu32 " erase_blocks_64k=%" PRIu32
           " erase_sectors_4k=%" PRIu32 " used_full_erase_fallback=%" PRIu32
-          " plan_ms=%" PRIu64 " erase_ms=%" PRIu64 " write_ms=%" PRIu64
-          " verify_ms=%" PRIu64 " total_ms=%" PRIu64 "\n",
+          " used_send_payload_fast_path=%" PRIu32 " plan_ms=%" PRIu64
+          " erase_ms=%" PRIu64 " write_ms=%" PRIu64 " verify_ms=%" PRIu64
+          " total_ms=%" PRIu64 "\n",
           s->image_size, s->partition_size, s->erased_bytes, s->written_bytes,
           s->skipped_ff_bytes, s->erase_rpcs, s->write_rpcs,
           s->erase_blocks_64k, s->erase_sectors_4k, s->used_full_erase_fallback,
-          s->plan_ms, s->erase_ms, s->write_ms, s->verify_ms, s->total_ms);
+          s->used_send_payload_fast_path, s->plan_ms, s->erase_ms, s->write_ms,
+          s->verify_ms, s->total_ms);
 }
 
 int htool_payload_stage(const struct htool_invocation* inv) {
@@ -256,10 +258,15 @@ int htool_payload_stage(const struct htool_invocation* inv) {
     return -1;
   }
 
-  if (strcasecmp(write_mode_str, "blind") == 0) {
+  if (strcasecmp(write_mode_str, "auto") == 0) {
+    opts.write_mode = LIBHOTH_PAYLOAD_WRITE_AUTO;
+  } else if (strcasecmp(write_mode_str, "send-payload") == 0) {
+    opts.write_mode = LIBHOTH_PAYLOAD_WRITE_SEND_PAYLOAD;
+  } else if (strcasecmp(write_mode_str, "blind") == 0) {
     opts.write_mode = LIBHOTH_PAYLOAD_WRITE_BLIND;
   } else {
-    fprintf(stderr, "Invalid --write_mode: %s (expected blind)\n",
+    fprintf(stderr,
+            "Invalid --write_mode: %s (expected auto, send-payload, blind)\n",
             write_mode_str);
     return -1;
   }

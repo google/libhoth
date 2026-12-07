@@ -1027,27 +1027,66 @@ libhoth_error libhoth_payload_update_stage_fd(
     }
   }
 
-  uint8_t buf[65536];
-  for (size_t i = 0; i < num_ranges; ++i) {
-    uint32_t done = 0;
-    while (done < ranges[i].len) {
-      uint32_t chunk = ranges[i].len - done;
-      if (chunk > sizeof(buf)) {
-        chunk = sizeof(buf);
-      }
-      if (!pread_full(fd, buf, chunk, ranges[i].offset + done)) {
+  bool wrote_via_fast_path = false;
+  if (opts.write_mode == LIBHOTH_PAYLOAD_WRITE_SEND_PAYLOAD ||
+      opts.write_mode == LIBHOTH_PAYLOAD_WRITE_AUTO) {
+    if (dev->send_payload_fd != NULL) {
+      uint64_t tw0 = monotonic_ms();
+      libhoth_error sp_err =
+          dev->send_payload_fd(dev, fd, image_size, /*timeout_sec=*/900);
+      if (sp_err == HOTH_SUCCESS) {
+        stats->write_ms += monotonic_ms() - tw0;
+        stats->used_send_payload_fast_path = 1;
+        stats->write_rpcs = 1;
+        wrote_via_fast_path = true;
+      } else if (opts.write_mode == LIBHOTH_PAYLOAD_WRITE_SEND_PAYLOAD) {
         stats->total_ms = monotonic_ms() - t_total;
-        return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX,
-                                     errno ? errno : EIO);
+        return sp_err;
+      } else {
+        // Only fall back to chunked writes if SendPayload could not start
+        // (no flash writes occurred); abort if it errored mid-transfer.
+        const libhoth_error err_notsup = LIBHOTH_ERR_CONSTRUCT(
+            HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX, ENOTSUP);
+        const libhoth_error err_acces = LIBHOTH_ERR_CONSTRUCT(
+            HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX, EACCES);
+        if (sp_err != err_notsup && sp_err != err_acces) {
+          stats->total_ms = monotonic_ms() - t_total;
+          return sp_err;
+        }
+        fprintf(stderr,
+                "Transport send_payload_fd unavailable; falling back to "
+                "chunked PAYLOAD_UPDATE_CONTINUE.\n");
       }
-      libhoth_error err =
-          write_buffer_spans(dev, ranges[i].offset + done, buf, chunk,
-                             write_chunk, write_align, stats);
-      if (err != HOTH_SUCCESS) {
-        stats->total_ms = monotonic_ms() - t_total;
-        return err;
+    } else if (opts.write_mode == LIBHOTH_PAYLOAD_WRITE_SEND_PAYLOAD) {
+      stats->total_ms = monotonic_ms() - t_total;
+      return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX,
+                                   ENOTSUP);
+    }
+  }
+
+  if (!wrote_via_fast_path) {
+    uint8_t buf[65536];
+    for (size_t i = 0; i < num_ranges; ++i) {
+      uint32_t done = 0;
+      while (done < ranges[i].len) {
+        uint32_t chunk = ranges[i].len - done;
+        if (chunk > sizeof(buf)) {
+          chunk = sizeof(buf);
+        }
+        if (!pread_full(fd, buf, chunk, ranges[i].offset + done)) {
+          stats->total_ms = monotonic_ms() - t_total;
+          return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX,
+                                       errno ? errno : EIO);
+        }
+        libhoth_error err =
+            write_buffer_spans(dev, ranges[i].offset + done, buf, chunk,
+                               write_chunk, write_align, stats);
+        if (err != HOTH_SUCCESS) {
+          stats->total_ms = monotonic_ms() - t_total;
+          return err;
+        }
+        done += chunk;
       }
-      done += chunk;
     }
   }
 

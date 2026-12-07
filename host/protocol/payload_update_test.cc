@@ -1250,3 +1250,145 @@ TEST_F(LibHothTest, payload_stage_static_falls_back_on_stale_descriptor) {
   EXPECT_EQ(stats.erased_bytes, kSize);
   EXPECT_EQ(flash.mem[3 * kBlockErase], 0xFF);
 }
+
+namespace {
+struct FakeSendPayloadHook {
+  static libhoth_error next_result;
+  static int calls;
+  static size_t last_size;
+  static std::vector<uint8_t>* target_mem;
+
+  static libhoth_error SendFd(struct libhoth_device*, int fd, size_t image_size,
+                              uint32_t) {
+    calls++;
+    last_size = image_size;
+    if (next_result != HOTH_SUCCESS) {
+      return next_result;
+    }
+    if (target_mem != nullptr) {
+      std::vector<uint8_t> buf(image_size);
+      if (pread(fd, buf.data(), image_size, 0) !=
+          static_cast<ssize_t>(image_size)) {
+        return LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX,
+                                     EIO);
+      }
+      for (size_t i = 0; i < image_size && i < target_mem->size(); ++i) {
+        if (buf[i] != 0xFF) {
+          (*target_mem)[i] &= buf[i];
+        }
+      }
+    }
+    return HOTH_SUCCESS;
+  }
+};
+libhoth_error FakeSendPayloadHook::next_result = HOTH_SUCCESS;
+int FakeSendPayloadHook::calls = 0;
+size_t FakeSendPayloadHook::last_size = 0;
+std::vector<uint8_t>* FakeSendPayloadHook::target_mem = nullptr;
+}  // namespace
+
+TEST_F(LibHothTest, payload_stage_auto_uses_send_payload_fast_path) {
+  auto img = MakeTestCr51Image(3 * kBlockErase, 0x33);
+  FakeStagingFlash flash(img.size(), 0xAA);
+  flash.ps.region_state[1].validation_state = PAYLOAD_IMAGE_VALID;
+  flash.ps.region_state[1].descriptor_offset = kBlockErase;
+
+  EXPECT_CALL(mock_, send)
+      .WillRepeatedly(
+          [&flash](struct libhoth_device*, const void* req, size_t len) {
+            return flash.HandleSend(req, len);
+          });
+  EXPECT_CALL(mock_, receive)
+      .WillRepeatedly([&flash](struct libhoth_device*, void* resp,
+                               size_t max_len, size_t* actual, int) {
+        return flash.HandleReceive(resp, max_len, actual);
+      });
+
+  FakeSendPayloadHook::next_result = HOTH_SUCCESS;
+  FakeSendPayloadHook::calls = 0;
+  FakeSendPayloadHook::last_size = 0;
+  FakeSendPayloadHook::target_mem = &flash.mem;
+  hoth_dev_.send_payload_fd = FakeSendPayloadHook::SendFd;
+
+  int fd = WriteTempImage(img);
+  ASSERT_GE(fd, 0);
+
+  struct libhoth_payload_stage_options opts = {};
+  opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_STATIC;
+  opts.write_mode = LIBHOTH_PAYLOAD_WRITE_AUTO;
+  opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_AUTO;
+  struct libhoth_payload_stage_stats stats = {};
+
+  EXPECT_EQ(libhoth_payload_update_stage_fd(&hoth_dev_, fd, img.size(), &opts,
+                                            &stats),
+            HOTH_SUCCESS);
+  close(fd);
+  hoth_dev_.send_payload_fd = nullptr;
+
+  EXPECT_EQ(FakeSendPayloadHook::calls, 1);
+  EXPECT_EQ(FakeSendPayloadHook::last_size, img.size());
+  EXPECT_EQ(stats.used_send_payload_fast_path, 1u);
+  EXPECT_EQ(stats.write_rpcs, 1u);
+  EXPECT_EQ(flash.write_calls, 0u);
+  EXPECT_TRUE(flash.verify_desc_called);
+  EXPECT_EQ(std::memcmp(flash.mem.data(), img.data(), 2 * kBlockErase), 0);
+}
+
+TEST_F(LibHothTest,
+       payload_stage_auto_falls_back_on_notsup_and_aborts_on_fail) {
+  auto img = MakeTestCr51Image(3 * kBlockErase, 0x55);
+  FakeStagingFlash flash(img.size(), 0xAA);
+  flash.ps.region_state[1].validation_state = PAYLOAD_IMAGE_VALID;
+  flash.ps.region_state[1].descriptor_offset = kBlockErase;
+
+  EXPECT_CALL(mock_, send)
+      .WillRepeatedly(
+          [&flash](struct libhoth_device*, const void* req, size_t len) {
+            return flash.HandleSend(req, len);
+          });
+  EXPECT_CALL(mock_, receive)
+      .WillRepeatedly([&flash](struct libhoth_device*, void* resp,
+                               size_t max_len, size_t* actual, int) {
+        return flash.HandleReceive(resp, max_len, actual);
+      });
+
+  int fd = WriteTempImage(img);
+  ASSERT_GE(fd, 0);
+
+  // Case 1: ENOTSUP falls back cleanly to chunked PAYLOAD_UPDATE_CONTINUE.
+  FakeSendPayloadHook::next_result =
+      LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_POSIX, ENOTSUP);
+  FakeSendPayloadHook::calls = 0;
+  hoth_dev_.send_payload_fd = FakeSendPayloadHook::SendFd;
+
+  struct libhoth_payload_stage_options opts = {};
+  opts.erase_mode = LIBHOTH_PAYLOAD_ERASE_STATIC;
+  opts.write_mode = LIBHOTH_PAYLOAD_WRITE_AUTO;
+  opts.verify_mode = LIBHOTH_PAYLOAD_VERIFY_AUTO;
+  struct libhoth_payload_stage_stats stats = {};
+
+  EXPECT_EQ(libhoth_payload_update_stage_fd(&hoth_dev_, fd, img.size(), &opts,
+                                            &stats),
+            HOTH_SUCCESS);
+  EXPECT_EQ(FakeSendPayloadHook::calls, 1);
+  EXPECT_EQ(stats.used_send_payload_fast_path, 0u);
+  EXPECT_GT(flash.write_calls, 0u);
+  EXPECT_EQ(std::memcmp(flash.mem.data(), img.data(), 2 * kBlockErase), 0);
+
+  // Case 2: Mid-transfer failure aborts rather than writing over dirty flash.
+  FakeSendPayloadHook::next_result = LIBHOTH_ERR_CONSTRUCT(
+      HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH, LIBHOTH_ERR_FAIL);
+  uint32_t writes_before = flash.write_calls;
+  EXPECT_NE(libhoth_payload_update_stage_fd(&hoth_dev_, fd, img.size(), &opts,
+                                            &stats),
+            HOTH_SUCCESS);
+  EXPECT_EQ(flash.write_calls, writes_before);
+
+  // Case 3: Strict send-payload mode fails when hook is NULL.
+  hoth_dev_.send_payload_fd = nullptr;
+  opts.write_mode = LIBHOTH_PAYLOAD_WRITE_SEND_PAYLOAD;
+  EXPECT_NE(libhoth_payload_update_stage_fd(&hoth_dev_, fd, img.size(), &opts,
+                                            &stats),
+            HOTH_SUCCESS);
+  close(fd);
+}
