@@ -464,9 +464,9 @@ fn test_mauv_build_writes_the_output_file() {
     ]);
     assert!(msg.contains("MAUV record successfully written"), "{msg}");
 
-    // One 28-byte `MAUV` TLV: 8-byte header, then N = 7 little-endian.
+    // One 12-byte `MAUV` TLV: 8-byte header, then N = 7 little-endian.
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(bytes.len(), 28, "{bytes:02x?}");
+    assert_eq!(bytes.len(), 12, "{bytes:02x?}");
     assert_eq!(&bytes[..4], b"MAUV");
     assert_eq!(&bytes[8..12], &7u32.to_le_bytes());
 }
@@ -491,14 +491,15 @@ fn test_mauv_build_rejects_bad_configs() {
             "{ not json }",
             "Failed to parse JSON config",
         ),
-        (
-            "mauv_bad_missing.json",
-            r#"{ "image_vendor": "GOOGLE" }"#,
-            "missing field",
-        ),
+        ("mauv_bad_missing.json", "{}", "missing field"),
         (
             "mauv_bad_typo.json",
-            r#"{ "min_security_version_bl0": 3, "image_famliy": "OTHER" }"#,
+            r#"{ "min_security_version_bl0": 3, "min_securty_version_bl0": 4 }"#,
+            "unknown field",
+        ),
+        (
+            "mauv_bad_family.json",
+            r#"{ "min_security_version_bl0": 3, "image_family": "EARLGREY" }"#,
             "unknown field",
         ),
         (
@@ -542,7 +543,7 @@ fn test_mauv_sign_writes_the_output_file() {
         msg.contains("Signed MAUV record successfully written"),
         "{msg}"
     );
-    assert!(msg.contains("Unsigned Body Size : 28 bytes"), "{msg}");
+    assert!(msg.contains("Unsigned Body Size : 12 bytes"), "{msg}");
     assert!(msg.contains("Target RoT OTP FP"), "{msg}");
 
     // An `MVSD` that embeds the unsigned record byte-for-byte.

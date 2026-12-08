@@ -24,7 +24,6 @@
 
 use bitfield_struct::bitfield;
 pub use crypto_tlv::*;
-pub use identity_tlv::*;
 use openprot_tlv::TlvFlags;
 use openprot_tlv::TlvHeader;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
@@ -69,15 +68,11 @@ impl<'a> SignedDescriptorExt<'a> for ::openprot_tlv::TlvItem<'a, SignedDescripto
 #[repr(C)]
 pub struct Descriptor {
     pub min_security_version_bl0: u32,
-    pub image_vendor: ImageVendor,
-    pub image_family: ImageFamily,
 }
 const _: () = {
     assert!(::core::mem::offset_of!(Descriptor, min_security_version_bl0) == 0usize);
-    assert!(::core::mem::offset_of!(Descriptor, image_vendor) == 4usize);
-    assert!(::core::mem::offset_of!(Descriptor, image_family) == 12usize);
     assert!(::core::mem::align_of::<Descriptor>() <= 4);
-    assert!(::core::mem::size_of::<Descriptor>() == 20usize);
+    assert!(::core::mem::size_of::<Descriptor>() == 4usize);
 };
 impl ::core::default::Default for Descriptor {
     fn default() -> Self {

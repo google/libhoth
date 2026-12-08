@@ -18,7 +18,6 @@ package openprot.mauv;
 
 import "shared/tlv/options.proto";
 import "shared/openprot/proto/crypto.proto";
-import "shared/openprot/proto/identity.proto";
 
 // A signed minimum acceptable update version (MAUV) record descriptor container
 // (communication, host tools, etc.).
@@ -35,6 +34,4 @@ message Descriptor {
 
   // Minimum acceptable BL0 security version (`min_security_version_bl0`).
   uint32 min_security_version_bl0 = 1 [(openprot.tlv.offset) = 0];
-  openprot.identity.ImageVendor image_vendor = 2 [(openprot.tlv.offset) = 4];
-  openprot.identity.ImageFamily image_family = 3 [(openprot.tlv.offset) = 12];
 }

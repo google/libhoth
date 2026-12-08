@@ -14,14 +14,9 @@
 
 //! Minimum acceptable update version (MAUV) record compilation.
 
-use crate::record::DEFAULT_IMAGE_FAMILY;
-use crate::record::DEFAULT_IMAGE_VENDOR;
 use crate::record::RecordKind;
 use crate::record::Unsigned;
-use crate::record::identity_name;
 use alloc::format;
-use alloc::string::String;
-use alloc::string::ToString;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
@@ -50,35 +45,21 @@ impl RecordKind for Mauv {
 /// A validated unsigned MAUV record wire image (`MAUV`).
 pub type UnsignedMauvRecord = Unsigned<Mauv>;
 
-fn default_image_vendor() -> String {
-    DEFAULT_IMAGE_VENDOR.to_string()
-}
-
-fn default_image_family() -> String {
-    DEFAULT_IMAGE_FAMILY.to_string()
-}
-
 /// JSON configuration for `mauv build`.
 ///
-/// Unknown keys are rejected: a misspelled key would otherwise silently fall
-/// back to its default, and the floor a MAUV record sets is permanent.
+/// Unknown keys are rejected: a misspelled key would otherwise be silently
+/// ignored, and the floor a MAUV record sets is permanent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MauvBuildConfig {
     /// The new minimum acceptable BL0 `security_version`. Required.
     pub min_security_version_bl0: u32,
-    #[serde(default = "default_image_vendor")]
-    pub image_vendor: String,
-    #[serde(default = "default_image_family")]
-    pub image_family: String,
 }
 
 /// Fluent builder for an unsigned MAUV record.
 #[derive(Debug, Clone)]
 pub struct MauvRecordBuilder {
     min_security_version_bl0: u32,
-    image_vendor: String,
-    image_family: String,
 }
 
 impl Default for MauvRecordBuilder {
@@ -87,8 +68,6 @@ impl Default for MauvRecordBuilder {
             // Deliberately invalid: the floor has no sensible default and
             // `build_unsigned` rejects 0 until the caller sets one.
             min_security_version_bl0: 0,
-            image_vendor: default_image_vendor(),
-            image_family: default_image_family(),
         }
     }
 }
@@ -99,10 +78,7 @@ impl MauvRecordBuilder {
     }
 
     pub fn from_config(config: &MauvBuildConfig) -> Self {
-        Self::new()
-            .min_security_version_bl0(config.min_security_version_bl0)
-            .image_vendor(&config.image_vendor)
-            .image_family(&config.image_family)
+        Self::new().min_security_version_bl0(config.min_security_version_bl0)
     }
 
     pub fn from_json(json_str: &str) -> Result<Self> {
@@ -123,28 +99,14 @@ impl MauvRecordBuilder {
         self
     }
 
-    pub fn image_vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.image_vendor = vendor.into();
-        self
-    }
-
-    pub fn image_family(mut self, family: impl Into<String>) -> Self {
-        self.image_family = family.into();
-        self
-    }
-
     pub fn build_unsigned(self) -> Result<UnsignedMauvRecord> {
         ensure!(
             self.min_security_version_bl0 != 0,
             "min_security_version_bl0 must be > 0 (every image already satisfies a floor of 0)"
         );
-        let vendor_name = identity_name("Image Vendor", &self.image_vendor)?;
-        let family_name = identity_name("Image Family", &self.image_family)?;
 
         let desc = protobuf::proto!(mauv_rust_proto::Descriptor {
             min_security_version_bl0: self.min_security_version_bl0,
-            image_vendor: identity_rust_proto::ImageVendor { name: vendor_name },
-            image_family: identity_rust_proto::ImageFamily { name: family_name },
         });
 
         let tlv_words = openprot_tlv_proto_conv::message_to_tlv(
@@ -165,15 +127,13 @@ mod tests {
     use crate::krr::KrrRecordBuilder;
     use openprot_tlv::TlvData;
 
-    /// The complete 28-byte wire image for N = 7, GOOGLE / EARLGREY.
-    const GOLDEN_N7: [u8; 28] = [
+    /// The complete 12-byte wire image for N = 7.
+    const GOLDEN_N7: [u8; 12] = [
         b'M', b'A', b'U', b'V', // tag
-        0x05, 0x00, // word_len: 5 words = 20 payload bytes
+        0x01, 0x00, // word_len: 1 word = 4 payload bytes
         0x00, // reserved
         0x00, // flags (no padding)
         0x07, 0x00, 0x00, 0x00, // min_security_version_bl0 = 7 (little-endian)
-        b'G', b'O', b'O', b'G', b'L', b'E', 0, 0, // image_vendor
-        b'E', b'A', b'R', b'L', b'G', b'R', b'E', b'Y', // image_family
     ];
 
     /// Parses `bytes` as TLV and returns the `MAUV` descriptor's fixed fields.
@@ -204,15 +164,11 @@ mod tests {
     fn test_fluent_build_round_trips() {
         let unsigned = MauvRecordBuilder::new()
             .min_security_version_bl0(0x1234_5678)
-            .image_vendor("VNDR")
-            .image_family("FAM")
             .build_unsigned()
             .unwrap();
 
         let desc = descriptor(unsigned.as_bytes());
         assert_eq!(desc.min_security_version_bl0, 0x1234_5678);
-        assert_eq!(&desc.image_vendor.name, b"VNDR\0\0\0\0");
-        assert_eq!(&desc.image_family.name, b"FAM\0\0\0\0\0");
 
         let report = inspect_file(unsigned.as_bytes()).unwrap();
         assert!(report.contains("Tag: 'MAUV'"), "{report}");
@@ -225,13 +181,6 @@ mod tests {
 
         // The floor must be set, and 0 raises nothing.
         assert_err_contains(MauvRecordBuilder::new().build_unsigned(), "must be > 0");
-
-        // Identity strings are bounded and must be ASCII.
-        assert_err_contains(
-            base().image_vendor("TOOLONGVENDOR").build_unsigned(),
-            "exceeds maximum limit",
-        );
-        assert_err_contains(base().image_family("é").build_unsigned(), "must be ASCII");
 
         // u32::MAX is representable on the wire.
         let max = base()
@@ -246,23 +195,6 @@ mod tests {
 
     #[test]
     fn test_from_json() {
-        let json = r#"{
-            "min_security_version_bl0": 42,
-            "image_vendor": "CUSTOM",
-            "image_family": "CHIP"
-        }"#;
-        let unsigned = MauvRecordBuilder::from_json(json)
-            .unwrap()
-            .build_unsigned()
-            .unwrap();
-        let desc = descriptor(unsigned.as_bytes());
-        assert_eq!(desc.min_security_version_bl0, 42);
-        assert_eq!(&desc.image_vendor.name, b"CUSTOM\0\0");
-        assert_eq!(&desc.image_family.name, b"CHIP\0\0\0\0");
-    }
-
-    #[test]
-    fn test_from_json_defaults() {
         let unsigned = MauvRecordBuilder::from_json(r#"{ "min_security_version_bl0": 7 }"#)
             .unwrap()
             .build_unsigned()
@@ -276,10 +208,15 @@ mod tests {
             // Invalid JSON syntax.
             ("{ invalid json }", "Failed to parse JSON config"),
             // The floor is required.
-            (r#"{ "image_vendor": "GOOGLE" }"#, "missing field"),
-            // A typo must not silently fall back to a default.
+            ("{}", "missing field"),
+            // A typo must not be silently ignored.
             (
-                r#"{ "min_security_version_bl0": 3, "image_famliy": "OTHER" }"#,
+                r#"{ "min_security_version_bl0": 3, "min_securty_version_bl0": 4 }"#,
+                "unknown field",
+            ),
+            // The MAUV record has no vendor or family.
+            (
+                r#"{ "min_security_version_bl0": 3, "image_family": "EARLGREY" }"#,
                 "unknown field",
             ),
             // Out of the u32 range, or the wrong type.

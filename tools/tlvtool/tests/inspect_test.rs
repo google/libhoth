@@ -118,7 +118,7 @@ fn test_inspect_krr_v2_signed_hybrid() {
     assert_eq_golden!(&report, "testdata/inspect_test/krr_v2_signed_hybrid.golden");
 }
 
-/// An unsigned MAUV record raising the floor to 7 for GOOGLE / EARLGREY.
+/// An unsigned MAUV record raising the floor to 7.
 fn mauv_unsigned() -> tlvtool::UnsignedMauvRecord {
     MauvRecordBuilder::new()
         .min_security_version_bl0(7)

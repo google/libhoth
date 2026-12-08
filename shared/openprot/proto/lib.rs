@@ -203,12 +203,6 @@ mod tests {
         let signed_desc = protobuf::proto!(mauv_rust_proto::SignedDescriptor {
             descriptor: mauv_rust_proto::Descriptor {
                 min_security_version_bl0: 3,
-                image_vendor: identity_rust_proto::ImageVendor {
-                    name: "GOOGLE".to_string(),
-                },
-                image_family: identity_rust_proto::ImageFamily {
-                    name: "EARLGREY".to_string(),
-                },
             },
             signature: [crypto_rust_proto::SignatureContainer {
                 public_key: crypto_rust_proto::PublicKey {
@@ -239,8 +233,6 @@ mod tests {
         let signed_item = tlv_data.iter::<mauv::SignedDescriptor>().next().unwrap();
         let desc_item = signed_item.descriptor().unwrap();
         assert_eq!(desc_item.data.min_security_version_bl0, 3);
-        assert_eq!(desc_item.data.image_vendor.name, *b"GOOGLE\0\0");
-        assert_eq!(desc_item.data.image_family.name, *b"EARLGREY");
 
         let sigc_item = signed_item.signature().next().unwrap();
         let pk_item = sigc_item.public_key().unwrap();

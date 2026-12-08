@@ -127,7 +127,6 @@ proto_library(
     visibility = ["//visibility:public"],
     deps = [
         ":crypto_proto",
-        ":identity_proto",
         "//shared/tlv:options_proto",
     ],
 )
@@ -147,7 +146,6 @@ tlv_codegen(
     visibility = ["//visibility:public"],
     deps = [
         ":crypto_tlv",
-        ":identity_tlv",
     ],
 )
 
