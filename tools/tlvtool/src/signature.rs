@@ -142,7 +142,7 @@ pub struct SignedBuilder<K> {
 /// Integrates offline signatures into a key rotation `SignedDescriptor` (`KRSD`).
 pub type SignedKrrRecordBuilder = SignedBuilder<Krr>;
 
-/// Integrates offline signatures into a MAUV `SignedDescriptor` (`MVSD`).
+/// Integrates offline signatures into a MAUV `SignedDescriptor` (`FWSD`).
 pub type SignedMauvRecordBuilder = SignedBuilder<Mauv>;
 
 impl<K: RecordKind> SignedBuilder<K> {
@@ -590,9 +590,9 @@ mod tests {
             .expect("Signing a MAUV record failed");
         let bytes = signed.as_bytes();
 
-        // `MVSD` header, then the unsigned `MAUV` descriptor byte-for-byte.
+        // `FWSD` header, then the unsigned `MAUV` descriptor byte-for-byte.
         let header_len = size_of::<TlvHeader>();
-        assert_eq!(&bytes[..4], b"MVSD");
+        assert_eq!(&bytes[..4], b"FWSD");
         assert_eq!(
             &bytes[header_len..header_len + unsigned.as_bytes().len()],
             unsigned.as_bytes()
@@ -606,7 +606,7 @@ mod tests {
             .unwrap()
             .iter::<proto::mauv::SignedDescriptor>()
             .next()
-            .expect("no MVSD");
+            .expect("no FWSD");
         assert_eq!(sd.descriptor().unwrap().data.min_security_version_bl0, 7);
         let sigc = sd.signature().next().expect("no SIGC");
         assert_eq!(
@@ -615,7 +615,7 @@ mod tests {
         );
 
         let report = crate::inspect::inspect_file(bytes).unwrap();
-        for tag in ["MVSD", "MAUV", "SIGC"] {
+        for tag in ["FWSD", "MAUV", "SIGC"] {
             assert!(report.contains(&format!("Tag: '{tag}'")), "{report}");
         }
     }

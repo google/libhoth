@@ -5,7 +5,7 @@
   Root Containers: 1
 -----------------------------------------------------------------
   TLV Structure Tree:
-  └── [0] Tag: 'MVSD' | Offset: 0x00000000 | Words: 979 (3916 bytes) | Padding: 0
+  └── [0] Tag: 'FWSD' | Offset: 0x00000000 | Words: 979 (3916 bytes) | Padding: 0
       Children:
       ├── [0] Tag: 'MAUV' | Offset: 0x00000008 | Words: 1 (4 bytes) | Padding: 0
       │   Data: 07000000

@@ -546,15 +546,15 @@ fn test_mauv_sign_writes_the_output_file() {
     assert!(msg.contains("Unsigned Body Size : 12 bytes"), "{msg}");
     assert!(msg.contains("Target RoT OTP FP"), "{msg}");
 
-    // An `MVSD` that embeds the unsigned record byte-for-byte.
+    // An `FWSD` that embeds the unsigned record byte-for-byte.
     let unsigned = std::fs::read(&record).unwrap();
     let bytes = std::fs::read(&signed).unwrap();
-    assert_eq!(&bytes[..4], b"MVSD");
+    assert_eq!(&bytes[..4], b"FWSD");
     assert_eq!(&bytes[8..8 + unsigned.len()], &unsigned[..]);
     assert!(bytes.len() <= 6144, "{} bytes", bytes.len());
 
     let report = run(&["inspect", signed.to_str().unwrap()]);
-    for tag in ["MVSD", "MAUV", "SIGC"] {
+    for tag in ["FWSD", "MAUV", "SIGC"] {
         assert!(report.contains(&format!("Tag: '{tag}'")), "{report}");
     }
 }

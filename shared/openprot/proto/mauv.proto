@@ -19,10 +19,11 @@ package openprot.mauv;
 import "shared/tlv/options.proto";
 import "shared/openprot/proto/crypto.proto";
 
-// A signed minimum acceptable update version (MAUV) record descriptor container
-// (communication, host tools, etc.).
+// A signed firmware minimum acceptable update version (MAUV) record descriptor
+// container (communication, host tools, etc.). The "FWSD" (firmware signed
+// descriptor) tag tells it apart from a future payload MAUV record.
 message SignedDescriptor {
-  option (openprot.tlv.tlv_fourcc) = "MVSD";
+  option (openprot.tlv.tlv_fourcc) = "FWSD";
 
   Descriptor descriptor = 1;
   repeated openprot.crypto.SignatureContainer signature = 2;

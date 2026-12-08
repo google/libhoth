@@ -42,7 +42,7 @@ impl ::core::default::Default for SignedDescriptor {
 }
 impl ::openprot_tlv::TlvObject for SignedDescriptor {
     type Extension = ::openprot_tlv::TlvData;
-    const TAG: u32 = u32::from_le_bytes(*b"MVSD");
+    const TAG: u32 = u32::from_le_bytes(*b"FWSD");
     fn make_ext<'a>(_header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
         ::openprot_tlv::TlvData::overlay(extra)
     }

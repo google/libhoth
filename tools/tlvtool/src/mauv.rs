@@ -29,7 +29,7 @@ use zerocopy::IntoBytes;
 /// Largest signed MAUV record the device mailbox accepts.
 pub const MAX_MAUV_SIGNED_RECORD_SIZE_BYTES: usize = 6144;
 
-/// The MAUV record: a `MAUV` descriptor, signed as a `MVSD`.
+/// The MAUV record: a `MAUV` descriptor, signed as an `FWSD`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mauv;
 
