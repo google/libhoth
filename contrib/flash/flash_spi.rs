@@ -50,6 +50,10 @@ const MIB: usize = 1024 * KIB;
 const MAX_PREFIX_LEN: usize = 6;
 const MAX_3B_SIZE: usize = 16 * MIB;
 
+/// Maximum number of bytes that can be written in a single SPI NOR flash
+/// page program transaction (writes must not span a 256-byte page boundary).
+pub const PROGRAM_PAGE_LEN: usize = 256;
+
 #[derive(Clone)]
 pub struct SfCmd {
     pub opcode: u8,
@@ -355,10 +359,6 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> Flash for SpiFlash<S> {
         )
     }
     fn program(&self, start_addr: usize, mut data: &[u8]) -> Result<(), Self::Error> {
-        // A single program transaction must not span 256-byte pages; writes
-        // the span multiple pages must be split into multiple chunks.
-        const PROGRAM_PAGE_LEN: usize = 256;
-
         self.check_valid_size(start_addr, data.len())?;
 
         // TODO: Eliminate this buffer once the drivers support vectored I/O.
