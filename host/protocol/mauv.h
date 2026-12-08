@@ -36,10 +36,10 @@
 // Maximum allowed size for an incoming MAUV update record (1016 bytes).
 #define MAUV_MAX_RECORD_SIZE 1016
 
-// A signed MAUV record ("MVSD" TLV) starts with this magic. It is sent as the
-// raw request body and can use the whole 6 KiB OpenTitan mailbox. Its size must
-// be a multiple of 4.
-#define MAUV_SIGNED_RECORD_MAGIC "MVSD"
+// A signed firmware MAUV record ("FWSD" TLV) starts with this magic. It is sent
+// as the raw request body and can use the whole 6 KiB OpenTitan mailbox. Its
+// size must be a multiple of 4.
+#define MAUV_SIGNED_RECORD_MAGIC "FWSD"
 #define MAUV_SIGNED_RECORD_MAX_SIZE \
   (LIBHOTH_MAX_MAILBOX_SIZE - sizeof(struct hoth_host_request))
 
