@@ -73,6 +73,12 @@ pub const SLHDSA128S_PUBLIC_KEY_LEN: usize = 32;
 /// on the wire, so any other exponent must be rejected at build time.
 const RSA_PUBLIC_EXPONENT_F4: [u8; 3] = [0x01, 0x00, 0x01];
 
+/// DER `AlgorithmIdentifier` contents for ECDSA P-256 (`id-ecPublicKey`, `prime256v1`).
+const P256_SPKI_ALGORITHM_ID: [u8; 19] = [
+    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // 1.2.840.10045.2.1
+    0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // 1.2.840.10045.3.1.7
+];
+
 // -----------------------------------------------------------------------------
 // Encoding Utilities
 // -----------------------------------------------------------------------------
@@ -190,11 +196,23 @@ fn split_halves(data: &[u8; 64]) -> ([u8; 32], [u8; 32]) {
     (a.try_into().unwrap(), b.try_into().unwrap())
 }
 
-/// Locates an uncompressed SEC1 point (`0x04 || X || Y`) inside `data`, which may
-/// be the bare point or a DER/SPKI structure wrapping it.
+/// Extracts an uncompressed SEC1 P-256 point (`0x04 || X || Y`) from a bare
+/// 65-byte point or a DER X.509 `SubjectPublicKeyInfo` with the P-256
+/// `AlgorithmIdentifier`.
 fn uncompressed_point(data: &[u8]) -> Option<([u8; 32], [u8; 32])> {
-    let pos = data.windows(65).position(|w| w[0] == 0x04)?;
-    let point: &[u8; 64] = data[pos + 1..pos + 65].try_into().ok()?;
+    let raw = if data.len() == P256_PUBLIC_KEY_LEN + 1 {
+        data
+    } else {
+        let (alg_id, key) = spki_parts(data)?;
+        if alg_id != P256_SPKI_ALGORITHM_ID {
+            return None;
+        }
+        key
+    };
+    let [0x04, rest @ ..] = raw else {
+        return None;
+    };
+    let point: &[u8; P256_PUBLIC_KEY_LEN] = rest.try_into().ok()?;
     Some(split_halves(point))
 }
 
@@ -239,16 +257,26 @@ fn pad_to_32(bytes: &[u8]) -> Option<[u8; 32]> {
 // ML-DSA-44 / SLH-DSA Public Key & Signature Parsing
 // -----------------------------------------------------------------------------
 
-/// The `subjectPublicKey` payload of an X.509 `SubjectPublicKeyInfo`
-/// (`SEQUENCE { AlgorithmIdentifier, BIT STRING { 0x00, key } }`).
-fn spki_key(data: &[u8]) -> Option<&[u8]> {
-    let spki = der_expect(data, &mut 0, DER_SEQUENCE)?;
-    let mut pos = 0;
-    der_expect(spki, &mut pos, DER_SEQUENCE)?;
-    match der_expect(spki, &mut pos, DER_BIT_STRING)? {
-        [0x00, key @ ..] => Some(key),
-        _ => None,
+/// Splits an X.509 `SubjectPublicKeyInfo`
+/// (`SEQUENCE { AlgorithmIdentifier, BIT STRING { 0x00, key } }`) into its
+/// raw `AlgorithmIdentifier` contents and `subjectPublicKey` payload bytes.
+fn spki_parts(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut outer_pos = 0;
+    let spki = der_expect(data, &mut outer_pos, DER_SEQUENCE)?;
+    if outer_pos != data.len() {
+        return None;
     }
+    let mut pos = 0;
+    let alg_id = der_expect(spki, &mut pos, DER_SEQUENCE)?;
+    let [0x00, key @ ..] = der_expect(spki, &mut pos, DER_BIT_STRING)? else {
+        return None;
+    };
+    (pos == spki.len()).then_some((alg_id, key))
+}
+
+/// The `subjectPublicKey` payload of an X.509 `SubjectPublicKeyInfo`.
+fn spki_key(data: &[u8]) -> Option<&[u8]> {
+    spki_parts(data).map(|(_, key)| key)
 }
 
 /// An `N`-byte opaque public key, either bare or wrapped in DER SPKI.
@@ -540,6 +568,24 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
         // A real SPKI PEM: x starts 0x0580 24e0 (see the DER dump of the same key).
         let (x, _) = parse_p256_public_key(P256_SPKI_PEM.as_bytes()).unwrap();
         assert_eq!(x[..4], [0x05, 0x80, 0x24, 0xe0]);
+
+        // Trailing bytes after an otherwise valid SPKI DER are rejected.
+        let mut spki_with_trailer = decode_pem(P256_SPKI_PEM.as_bytes()).unwrap();
+        spki_with_trailer.push(0x00);
+        assert!(parse_p256_public_key(&spki_with_trailer).is_err());
+
+        // Arbitrary bytes containing 0x04 (such as a private key blob) are rejected.
+        let mut stray_04 = vec![0x30, 0x50, 0x04];
+        stray_04.extend_from_slice(&raw_64);
+        assert!(parse_p256_public_key(&stray_04).is_err());
+
+        // An SPKI with a 65-byte uncompressed point for another curve (secp256k1) is rejected.
+        let mut wrong_curve = vec![
+            0x30, 0x56, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06,
+            0x05, 0x2b, 0x81, 0x04, 0x00, 0x0a, 0x03, 0x42, 0x00,
+        ];
+        wrong_curve.extend_from_slice(&raw_65);
+        assert!(parse_p256_public_key(&wrong_curve).is_err());
 
         assert!(parse_p256_public_key(&[0u8; 8]).is_err());
     }

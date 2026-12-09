@@ -77,19 +77,19 @@ pub struct SignArgs {
     #[argh(option, short = 'o')]
     pub out: Option<String>,
 
-    /// path to EC (P-256) public key file (PEM/DER/raw).
+    /// path to EC (P-256) public key file (SPKI/SEC1 in DER, PEM, hex, or base64, or raw 64-byte big-endian X || Y).
     #[argh(option)]
     pub ec_public_key: String,
 
-    /// path to ML-DSA-44 public key file (raw).
+    /// path to ML-DSA-44 public key file (raw, SPKI, PEM, hex, or base64).
     #[argh(option)]
     pub mldsa_public_key: String,
 
-    /// path to EC (P-256) signature file (DER/raw).
+    /// path to EC (P-256) signature file (DER or raw 64-byte big-endian r || s).
     #[argh(option)]
     pub ec_signature: String,
 
-    /// path to ML-DSA-44 signature file (raw).
+    /// path to ML-DSA-44 signature file (raw, PEM, hex, or base64).
     #[argh(option)]
     pub mldsa_signature: String,
 
