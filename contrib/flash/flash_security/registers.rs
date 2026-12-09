@@ -31,9 +31,9 @@ pub(crate) const OP_PASSULK: u8 = 0x29;
 pub(crate) const OP_WRLR: u8 = 0x2C;
 pub(crate) const OP_RDLR: u8 = 0x2D;
 
-/// Sector protection opcodes (`SPBLK 0xA6` is omitted as `PWDMLB = 0` locks SPBs on reset).
-/// `OP_WRSPB` (`0xE3`) always uses 4-byte big-endian sector addressing on the wire.
+/// Sector protection opcodes (`OP_WRSPB` `0xE3` uses 4-byte big-endian sector addressing on the wire).
 pub(crate) const OP_GBULK: u8 = 0x98;
+pub(crate) const OP_SPBLK: u8 = 0xA6;
 pub(crate) const OP_RDSPBLK: u8 = 0xA7;
 pub(crate) const OP_WRSPB: u8 = 0xE3;
 pub(crate) const OP_ESSPB: u8 = 0xE4;

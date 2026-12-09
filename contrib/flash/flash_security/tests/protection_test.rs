@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Tests for SPB sector protection (`spb_program`, `spb_erase_all`, `spb_modifiable`).
+// Tests for SPB sector protection (`spb_program`, `spb_erase_all`, `spb_lock`, `spb_modifiable`).
 
 use super::mocks::*;
 use crate::config::FlashVendor;
@@ -35,6 +35,7 @@ fn test_spb_operations_reject_legacy_bp_mode() {
     dev.preprogram_rx(&[OP_RDSCUR], &[0x00]);
     dev.preprogram_rx(&[OP_RDSCUR], &[0x00]);
     dev.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    dev.preprogram_rx(&[OP_RDSCUR], &[0x00]);
 
     assert_eq!(
         dev.sec().spb_program(SPB_TEST_ADDR_A),
@@ -45,11 +46,16 @@ fn test_spb_operations_reject_legacy_bp_mode() {
         Err(FLASH_GENERIC_SECURITY_NOT_ASP_MODE)
     );
     assert_eq!(
+        dev.sec().spb_lock(),
+        Err(FLASH_GENERIC_SECURITY_NOT_ASP_MODE)
+    );
+    assert_eq!(
         dev.sec().spb_modifiable(),
         Err(FLASH_GENERIC_SECURITY_NOT_ASP_MODE)
     );
     assert!(!dev.opcodes().contains(&OP_WRSPB));
     assert!(!dev.opcodes().contains(&OP_ESSPB));
+    assert!(!dev.opcodes().contains(&OP_SPBLK));
 }
 
 #[test]
@@ -78,6 +84,21 @@ fn test_spb_program_and_erase_all_in_asp_mode() {
     dev.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
     dev.preprogram_wren_cmd(&[OP_ESSPB]);
     assert_eq!(dev.sec().spb_erase_all(), Ok(()));
+
+    // Re-lock SPBs via `spb_lock` (`SPBLK 0xA6`) and verify `RDSPBLK` read-back.
+    dev.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    dev.preprogram_wren_cmd(&[OP_SPBLK]);
+    dev.preprogram_rx(&[OP_RDSPBLK], &[0x00]);
+    assert_eq!(dev.sec().spb_lock(), Ok(()));
+
+    // `spb_lock` must fail if `RDSPBLK` read-back still reports unlocked.
+    dev.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    dev.preprogram_wren_cmd(&[OP_SPBLK]);
+    dev.preprogram_rx(&[OP_RDSPBLK], &[SPB_LOCK_STATUS_UNLOCKED]);
+    assert_eq!(
+        dev.sec().spb_lock(),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
+    );
 }
 
 #[test]
@@ -129,11 +150,18 @@ fn test_spb_program_and_erase_all_on_micron() {
     dev.preprogram_wren_cmd(&[OP_ESSPB]);
     dev.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_4b]);
 
+    // `spb_lock` clears sticky FSR, sends `SPBLK` (`0xA6`), verifies `RDFSR`, and checks `RDSPBLK`.
+    dev.preprogram_tx(&[OP_CLFSR_MICRON]);
+    dev.preprogram_wren_cmd(&[OP_SPBLK]);
+    dev.preprogram_rx(&[OP_RDFSR_MICRON], &[fsr_4b]);
+    dev.preprogram_rx(&[OP_RDSPBLK], &[0x00]);
+
     assert_eq!(dev.sec().spb_modifiable(), Ok(true));
     assert_eq!(dev.sec().spb_program(0), Ok(()));
     assert_eq!(dev.sec().spb_program(SPB_TEST_ADDR_A), Ok(()));
     assert_eq!(dev.sec().spb_program(top_block), Ok(()));
     assert_eq!(dev.sec().spb_erase_all(), Ok(()));
+    assert_eq!(dev.sec().spb_lock(), Ok(()));
     assert!(!dev.opcodes().contains(&OP_RDSCUR));
     assert!(!dev.opcodes().contains(&OP_EN4B_MICRON));
     assert!(!dev.opcodes().contains(&OP_EX4B_MICRON));
@@ -185,4 +213,61 @@ fn test_spb_program_and_erase_all_on_micron() {
         dev_err.sec().spb_erase_all(),
         Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
     );
+}
+
+#[test]
+fn test_finalize_reset_across_modes_and_vendors() {
+    // 1. Macronix legacy BP mode (`WPSEL = 0`): no `GBULK`, no `SPBLK`.
+    let mx_bp = FakeFlash::new(FlashVendor::Macronix);
+    mx_bp.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mx_bp.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    mx_bp.preprogram_rx(&[OP_RDSCUR], &[0x00]);
+    assert_eq!(mx_bp.sec().finalize_reset(), Ok(()));
+    assert!(!mx_bp.opcodes().contains(&OP_GBULK));
+    assert!(!mx_bp.opcodes().contains(&OP_SPBLK));
+
+    // 2. Macronix unprovisioned ASP (`PWDMLB = 1`): clears DPBs via `GBULK`, skips `SPBLK`.
+    let mx_unprov = FakeFlash::new(FlashVendor::Macronix);
+    mx_unprov.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mx_unprov.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx_unprov.preprogram_wren_cmd(&[OP_GBULK]);
+    mx_unprov.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx_unprov.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx_unprov.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+    assert_eq!(mx_unprov.sec().finalize_reset(), Ok(()));
+    assert!(mx_unprov.opcodes().contains(&OP_GBULK));
+    assert!(!mx_unprov.opcodes().contains(&OP_SPBLK));
+
+    // 3. Macronix password-locked ASP (`PWDMLB = 0`): clears DPBs and issues `SPBLK 0xA6`.
+    let mx_locked = FakeFlash::new(FlashVendor::Macronix);
+    mx_locked.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mx_locked.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx_locked.preprogram_wren_cmd(&[OP_GBULK]);
+    mx_locked.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx_locked.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx_locked.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
+    mx_locked.preprogram_rx(&[OP_RDSCUR], &[SCUR_WPSEL]);
+    mx_locked.preprogram_wren_cmd(&[OP_SPBLK]);
+    mx_locked.preprogram_rx(&[OP_RDSPBLK], &[0x00]);
+    assert_eq!(mx_locked.sec().finalize_reset(), Ok(()));
+    assert!(mx_locked.opcodes().contains(&OP_GBULK));
+    assert!(mx_locked.opcodes().contains(&OP_SPBLK));
+
+    // 4. Micron unprovisioned ASP (`PWDMLB = 1`): skips `SPBLK`.
+    let mt_unprov = FakeFlash::new(FlashVendor::Micron);
+    mt_unprov.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_unprov.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
+    assert_eq!(mt_unprov.sec().finalize_reset(), Ok(()));
+    assert!(!mt_unprov.opcodes().contains(&OP_SPBLK));
+
+    // 5. Micron password-locked ASP (`PWDMLB = 0`): issues `CLFSR`, `SPBLK 0xA6`, and `RDFSR`.
+    let mt_locked = FakeFlash::new(FlashVendor::Micron);
+    mt_locked.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_locked.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
+    mt_locked.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_locked.preprogram_wren_cmd(&[OP_SPBLK]);
+    mt_locked.preprogram_rx(&[OP_RDFSR_MICRON], &[0x00]);
+    mt_locked.preprogram_rx(&[OP_RDSPBLK], &[0x00]);
+    assert_eq!(mt_locked.sec().finalize_reset(), Ok(()));
+    assert!(mt_locked.opcodes().contains(&OP_SPBLK));
 }

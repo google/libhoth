@@ -30,6 +30,7 @@ use crate::registers::OP_GBULK;
 use crate::registers::OP_PASSULK;
 use crate::registers::OP_RDLR;
 use crate::registers::OP_RDSPBLK;
+use crate::registers::OP_SPBLK;
 use crate::registers::OP_WRITE_DI;
 use crate::registers::OP_WRITE_EN;
 use crate::registers::OP_WRSPB;
@@ -286,6 +287,37 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
             (false, true) => Err(E::from(FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT)),
             (true, true) => Err(E::from(FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER)),
         }
+    }
+
+    /// Locks the SPB / Global Freeze Bit (`SPBLK 0xA6`), blocking further `WRSPB`/`ESSPB` modifications,
+    /// and verifies read-back via `RDSPBLK (0xA7)`.
+    pub fn spb_lock(&self) -> Result<(), E> {
+        self.require_asp_mode()?;
+        match self.vendor {
+            FlashVendor::Macronix => self.wren_cmd_wait(&[OP_SPBLK])?,
+            FlashVendor::Micron => {
+                self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut [])?;
+                self.wren_cmd_wait(&[OP_SPBLK])?;
+                self.check_micron_fsr_errors(false)?;
+            }
+        }
+        if (self.spb_read_lock_status()? & SPB_LOCK_STATUS_UNLOCKED) == 0 {
+            Ok(())
+        } else {
+            Err(E::from(FLASH_GENERIC_SECURITY_OPERATION_FAILED))
+        }
+    }
+
+    /// Restores a uniform post-reset security state across all supported vendors:
+    /// waits for `WIP` clearance, clears volatile DPBs (e.g. Macronix `GBULK`), and
+    /// re-locks SPBs (`SPBLK 0xA6`) when password protection (`PWDMLB = 0`) is active.
+    pub fn finalize_reset(&self) -> Result<(), E> {
+        self.wait_for_busy_to_clear()?;
+        self.clear_all_dpb()?;
+        if self.is_asp_mode()? && self.asp_password_lock()? {
+            self.spb_lock()?;
+        }
+        Ok(())
     }
 
     /// Reports whether `WRSPB` / `ESSPB` can take effect (`SPBLK` deasserted in ASP mode).
