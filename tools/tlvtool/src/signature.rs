@@ -31,6 +31,8 @@ use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::ensure;
 use crypto_tlv::HybridP256MlDsa44PublicMaterial;
+use crypto_tlv::PublicKeyExt;
+use crypto_tlv::SignatureContainerExt;
 use openprot_fingerprints::FingerprintableKey;
 use openprot_tlv::TlvBuilder;
 use openprot_tlv::TlvData;
@@ -169,12 +171,6 @@ impl SignedRecordBuilder {
         material: &HybridMaterial<T>,
     ) -> Result<Self> {
         let (sigc, otp_fp_hex) = build_hybrid_sigc(key_domain, material)?;
-        if let Some(expected) = &self.expected_otp_fingerprint {
-            ensure!(
-                *expected == otp_fp_hex,
-                "Signing authority OTP fingerprint mismatch: expected {expected}, the signing key is {otp_fp_hex}"
-            );
-        }
         self.otp_fingerprint.get_or_insert(otp_fp_hex);
         self.signatures.push(sigc);
         Ok(self)
@@ -239,6 +235,17 @@ impl SignedRecordBuilder {
         for words in &sigc_words {
             let sigc =
                 root_container::<proto::crypto::SignatureContainer>(TlvData::overlay(words))?;
+            if let Some(expected) = &self.expected_otp_fingerprint {
+                let key_material = sigc
+                    .public_key()
+                    .and_then(|pk| pk.key_material())
+                    .context("Signature container is missing public key material")?;
+                let actual = to_hex(&key_material.fingerprint_sha256());
+                ensure!(
+                    *expected == actual,
+                    "Signing authority OTP fingerprint mismatch: expected {expected}, the signing key is {actual}"
+                );
+            }
             krsd.add_copy(&sigc).map_err(|_| too_large())?;
         }
 
@@ -422,7 +429,9 @@ mod tests {
 
         assert_eq!(signed.otp_fingerprint(), Some(EXPECTED_OTP_FP));
         assert_eq!(signed.signed_size(), signed.as_bytes().len());
-        assert!(signed.signed_size() > 3800 && signed.signed_size() <= 8192);
+        assert!(
+            signed.signed_size() > 3800 && signed.signed_size() <= MAX_MAILBOX_RECORD_SIZE_BYTES
+        );
         assert_signed_shape(signed.as_bytes());
     }
 
@@ -447,18 +456,53 @@ mod tests {
             SignedRecordBuilder::new(unsigned.clone())
                 .expect_otp_fingerprint(expected)
                 .add_hybrid_signature(crypto_rust_proto::KeyDomain::Rotr, &MATERIAL)
+                .unwrap()
+                .build()
                 .is_ok()
         );
 
         // Any other key would produce a record the target RoT rejects.
-        let err = SignedRecordBuilder::new(unsigned)
+        let err = SignedRecordBuilder::new(unsigned.clone())
             .expect_otp_fingerprint([0x42u8; 32])
             .add_hybrid_signature(crypto_rust_proto::KeyDomain::Rotr, &MATERIAL)
+            .unwrap()
+            .build()
             .expect_err("signing with an unexpected authority must fail")
             .to_string();
         assert!(err.contains("OTP fingerprint mismatch"), "{err}");
         assert!(err.contains(&to_hex(&[0x42u8; 32])), "{err}");
         assert!(err.contains(EXPECTED_OTP_FP), "{err}");
+
+        // Setting the expected fingerprint after attaching the signature still enforces it.
+        let err = SignedRecordBuilder::new(unsigned.clone())
+            .add_hybrid_signature(crypto_rust_proto::KeyDomain::Rotr, &MATERIAL)
+            .unwrap()
+            .expect_otp_fingerprint([0x42u8; 32])
+            .build()
+            .expect_err("reversed builder order must still check fingerprint")
+            .to_string();
+        assert!(err.contains("OTP fingerprint mismatch"), "{err}");
+
+        // Pre-built signature containers are checked too, including missing key material.
+        let prebuilt = build_hybrid_sigc(crypto_rust_proto::KeyDomain::Rotr, &MATERIAL)
+            .unwrap()
+            .0;
+        let err = SignedRecordBuilder::new(unsigned.clone())
+            .expect_otp_fingerprint([0x42u8; 32])
+            .add_signature_container(prebuilt)
+            .build()
+            .expect_err("prebuilt signature container must check fingerprint")
+            .to_string();
+        assert!(err.contains("OTP fingerprint mismatch"), "{err}");
+
+        let empty_sigc = protobuf::proto!(crypto_rust_proto::SignatureContainer {});
+        let err = SignedRecordBuilder::new(unsigned)
+            .expect_otp_fingerprint(expected)
+            .add_signature_container(empty_sigc)
+            .build()
+            .expect_err("signature container without public key must fail fingerprint check")
+            .to_string();
+        assert!(err.contains("missing public key material"), "{err}");
     }
 
     #[test]
@@ -493,9 +537,27 @@ mod tests {
             .build_unsigned()
             .unwrap();
 
+        let p256_sigc = || {
+            protobuf::proto!(crypto_rust_proto::SignatureContainer {
+                public_key: crypto_rust_proto::PublicKey {
+                    key_domain: domain,
+                    p256: crypto_rust_proto::P256PublicMaterial {
+                        x: vec![1u8; 32],
+                        y: vec![2u8; 32],
+                    }
+                },
+                signature: crypto_rust_proto::Signature {
+                    p256: crypto_rust_proto::P256Signature {
+                        r: vec![3u8; 32],
+                        s: vec![4u8; 32],
+                    }
+                }
+            })
+        };
+
         let signed = SignedRecordBuilder::new(unsigned)
-            .add_signature_container(build_hybrid_sigc(domain, &MATERIAL).unwrap().0)
-            .add_signature_container(build_hybrid_sigc(domain, &MATERIAL).unwrap().0)
+            .add_signature_container(p256_sigc())
+            .add_signature_container(p256_sigc())
             .build()
             .expect("Signing with pre-built containers failed");
 

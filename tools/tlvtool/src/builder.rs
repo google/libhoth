@@ -32,8 +32,10 @@ use std::path::Path;
 use zerocopy::IntoBytes;
 
 pub const MAX_IDENTITY_STRING_LEN: usize = 8;
-pub const MAX_UNSIGNED_RECORD_SIZE_BYTES: usize = 2016;
-pub const MAX_MAILBOX_RECORD_SIZE_BYTES: usize = 8192;
+/// `KEY_ROTATION_FLASH_AREA_SIZE - 56` (OpenTitan sealed `KRSL` wrapper overhead).
+pub const MAX_UNSIGNED_RECORD_SIZE_BYTES: usize = 1992;
+/// Matches `KEY_ROTATION_RECORD_WRITE_COMMIT_MAX_SIZE` in `host/protocol/key_rotation.h`.
+pub const MAX_MAILBOX_RECORD_SIZE_BYTES: usize = 6128;
 
 /// Rejects an unsigned record image that would not fit its flash slot.
 fn check_unsigned_size(size: usize) -> Result<()> {
@@ -475,11 +477,14 @@ impl UnsignedRecord {
         check_unsigned_size(bytes.len())?;
         let tlv_data = openprot_tlv::TlvData::overlay_bytes(bytes)
             .map_err(|_| anyhow!("Unsigned record length must be 4-byte aligned"))?;
-        let has_desc = tlv_data
+        let item = tlv_data
             .iter::<proto::key_rotation::Descriptor>()
             .next()
-            .is_some();
-        ensure!(has_desc, "No 'KROT' descriptor found in binary record");
+            .ok_or_else(|| anyhow!("No 'KROT' descriptor found in binary record"))?;
+        ensure!(
+            item.container.as_bytes().len() == bytes.len(),
+            "Unsigned record must contain a single root 'KROT' container with no extra bytes"
+        );
         Ok(Self(bytes.to_vec()))
     }
 
@@ -597,6 +602,21 @@ mod tests {
             .unwrap();
         let reparsed = UnsignedRecord::from_bytes(unsigned.as_bytes()).unwrap();
         assert_eq!(reparsed.as_bytes(), unsigned.as_bytes());
+
+        // Leading or trailing bytes around a valid 'KROT' container are rejected.
+        let mut with_leading = vec![0u8; 8];
+        with_leading.extend_from_slice(unsigned.as_bytes());
+        let err = UnsignedRecord::from_bytes(&with_leading)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("single root 'KROT' container"), "{err}");
+
+        let mut with_trailing = unsigned.as_bytes().to_vec();
+        with_trailing.extend_from_slice(&[0u8; 8]);
+        let err = UnsignedRecord::from_bytes(&with_trailing)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("single root 'KROT' container"), "{err}");
     }
 
     /// Every `KeyFingerprint` arm, with filler key bytes its parser accepts.
