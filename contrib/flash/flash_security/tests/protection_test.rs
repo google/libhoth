@@ -17,12 +17,21 @@
 use super::mocks::*;
 use crate::config::FlashVendor;
 use crate::macronix::OP_RDSCUR;
+use crate::micron::EFI_SUBOP_READ_WEAR_LEVELING_STATUS_MICRON;
+use crate::micron::EFI_SUBOP_WEAR_LEVELING_OFF_MICRON;
+use crate::micron::EFI_WEAR_LEVELING_OFF_CFG_MICRON;
+use crate::micron::EFI_WEAR_LEVELING_OFF_INV_MICRON;
 use crate::micron::FlagStatusRegister;
 use crate::micron::OP_CLFSR_MICRON;
+use crate::micron::OP_EFI_MICRON;
 use crate::micron::OP_EN4B_MICRON;
 use crate::micron::OP_EX4B_MICRON;
+use crate::micron::OP_GPRR_MICRON;
 use crate::micron::OP_RDFSR_MICRON;
+use crate::micron::WEAR_LEVELING_STATUS_OFF_MICRON;
+use crate::micron::WEAR_LEVELING_STATUS_ON_MICRON;
 use crate::registers::*;
+use mutask_types::error::ErrorCode;
 use mutask_types::error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
 use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
 
@@ -253,16 +262,44 @@ fn test_finalize_reset_across_modes_and_vendors() {
     assert!(mx_locked.opcodes().contains(&OP_GBULK));
     assert!(mx_locked.opcodes().contains(&OP_SPBLK));
 
-    // 4. Micron unprovisioned ASP (`PWDMLB = 1`): skips `SPBLK`.
+    // 4. Micron unprovisioned ASP (`PWDMLB = 1`, `-0SIT`): probes wear leveling (`0xFF`), skips `SPBLK`.
+    let rd_wl_status_cmd = [
+        OP_EFI_MICRON,
+        EFI_SUBOP_READ_WEAR_LEVELING_STATUS_MICRON,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+    ];
+    let wl_off_cmd = [
+        OP_EFI_MICRON,
+        EFI_SUBOP_WEAR_LEVELING_OFF_MICRON,
+        EFI_WEAR_LEVELING_OFF_CFG_MICRON,
+        EFI_WEAR_LEVELING_OFF_INV_MICRON,
+    ];
     let mt_unprov = FakeFlash::new(FlashVendor::Micron);
     mt_unprov.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_unprov.preprogram_tx(&rd_wl_status_cmd);
+    mt_unprov.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_unprov.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[0xFF]);
+    mt_unprov.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_unprov.preprogram_tx(&[OP_WRITE_DI]);
     mt_unprov.preprogram_rx(&[OP_RDLR], &0xFFFFu16.to_le_bytes());
     assert_eq!(mt_unprov.sec().finalize_reset(), Ok(()));
     assert!(!mt_unprov.opcodes().contains(&OP_SPBLK));
 
-    // 5. Micron password-locked ASP (`PWDMLB = 0`): issues `CLFSR`, `SPBLK 0xA6`, and `RDFSR`.
+    // 5. Micron password-locked ASP (`PWDMLB = 0`, `-0AAT`): disables wear leveling, then issues `CLFSR`, `SPBLK 0xA6`, `RDFSR`, and `RDSPBLK`.
     let mt_locked = FakeFlash::new(FlashVendor::Micron);
     mt_locked.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_locked.preprogram_tx(&rd_wl_status_cmd);
+    mt_locked.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_locked.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_locked.preprogram_wren_cmd(&wl_off_cmd);
+    mt_locked.preprogram_tx(&rd_wl_status_cmd);
+    mt_locked.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_locked.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_OFF_MICRON]);
+    mt_locked.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_locked.preprogram_tx(&[OP_WRITE_DI]);
     mt_locked.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
     mt_locked.preprogram_tx(&[OP_CLFSR_MICRON]);
     mt_locked.preprogram_wren_cmd(&[OP_SPBLK]);
@@ -270,4 +307,147 @@ fn test_finalize_reset_across_modes_and_vendors() {
     mt_locked.preprogram_rx(&[OP_RDSPBLK], &[0x00]);
     assert_eq!(mt_locked.sec().finalize_reset(), Ok(()));
     assert!(mt_locked.opcodes().contains(&OP_SPBLK));
+
+    // 6. Micron password-locked ASP (`PWDMLB = 0`, `-0AAT`) when wear-leveling disable fails:
+    //    still issues `SPBLK 0xA6` before returning the wear-leveling error.
+    let mt_wl_err = FakeFlash::new(FlashVendor::Micron);
+    mt_wl_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_wl_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_wl_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_wl_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_wl_err.preprogram_wren_cmd(&wl_off_cmd);
+    mt_wl_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_wl_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_wl_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_wl_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_wl_err.preprogram_tx(&[OP_WRITE_DI]);
+    mt_wl_err.preprogram_rx(&[OP_RDLR], &LOCK_REG_PWD_LOCKED.to_le_bytes());
+    mt_wl_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_wl_err.preprogram_wren_cmd(&[OP_SPBLK]);
+    mt_wl_err.preprogram_rx(&[OP_RDFSR_MICRON], &[0x00]);
+    mt_wl_err.preprogram_rx(&[OP_RDSPBLK], &[0x00]);
+    assert_eq!(
+        mt_wl_err.sec().finalize_reset(),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
+    );
+    assert!(mt_wl_err.opcodes().contains(&OP_SPBLK));
+}
+
+#[test]
+fn test_disable_micron_wear_leveling() {
+    let wl_off_cmd = [
+        OP_EFI_MICRON,
+        EFI_SUBOP_WEAR_LEVELING_OFF_MICRON,
+        EFI_WEAR_LEVELING_OFF_CFG_MICRON,
+        EFI_WEAR_LEVELING_OFF_INV_MICRON,
+    ];
+    let rd_wl_status_cmd = [
+        OP_EFI_MICRON,
+        EFI_SUBOP_READ_WEAR_LEVELING_STATUS_MICRON,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+    ];
+
+    // 1. Micron `-0AAT` enabled (`0x01` -> `0x00`): probes status (`0x01`), issues `WREN` +
+    //    `9Bh/17h/01h/FEh`, re-reads status (`0x00`), and runs `CLFSR` + `WRDI`.
+    let mt_ok = FakeFlash::new(FlashVendor::Micron);
+    mt_ok.preprogram_tx(&rd_wl_status_cmd);
+    mt_ok.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_ok.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_ok.preprogram_wren_cmd(&wl_off_cmd);
+    mt_ok.preprogram_tx(&rd_wl_status_cmd);
+    mt_ok.preprogram_rx(&[OP_RDSR], &[SR_WIP]);
+    mt_ok.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_ok.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_OFF_MICRON]);
+    mt_ok.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_ok.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(mt_ok.sec().disable_micron_wear_leveling(), Ok(()));
+
+    // 2. Micron `-0AAT` with sector 0 excluded (`0x00`): still issues idempotent global
+    //    `WEAR LEVELING OFF` (`9Bh/17h/01h/FEh`) in case other sectors remain active, verifies
+    //    `0x00`, and runs `CLFSR` + `WRDI`.
+    let mt_sector0_off = FakeFlash::new(FlashVendor::Micron);
+    mt_sector0_off.preprogram_tx(&rd_wl_status_cmd);
+    mt_sector0_off.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_sector0_off.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_OFF_MICRON]);
+    mt_sector0_off.preprogram_wren_cmd(&wl_off_cmd);
+    mt_sector0_off.preprogram_tx(&rd_wl_status_cmd);
+    mt_sector0_off.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_sector0_off.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_OFF_MICRON]);
+    mt_sector0_off.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_sector0_off.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(mt_sector0_off.sec().disable_micron_wear_leveling(), Ok(()));
+
+    // 3. Micron `-0SIT` unsupported (`0xFF`): skips `WEAR LEVELING OFF`, clears `FSR`/`WEL`, returns `Ok(())`.
+    let mt_sit = FakeFlash::new(FlashVendor::Micron);
+    mt_sit.preprogram_tx(&rd_wl_status_cmd);
+    mt_sit.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_sit.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[0xFF]);
+    mt_sit.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_sit.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(mt_sit.sec().disable_micron_wear_leveling(), Ok(()));
+
+    // 4. Micron `-0AAT` failure (stays `0x01` after `WEAR LEVELING OFF`): clears `FSR`/`WEL`,
+    //    returns `OPERATION_FAILED`.
+    let mt_err = FakeFlash::new(FlashVendor::Micron);
+    mt_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_err.preprogram_wren_cmd(&wl_off_cmd);
+    mt_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_err.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        mt_err.sec().disable_micron_wear_leveling(),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
+    );
+
+    // 5. Cleanup SPI error (`CLFSR` fails) propagates when primary succeeds, while `WRDI` still runs.
+    let err_clfsr = ErrorCode::new_const(0xDEAD);
+    let mt_clfsr_err = FakeFlash::new(FlashVendor::Micron);
+    mt_clfsr_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_clfsr_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_clfsr_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[0xFF]);
+    mt_clfsr_err.preprogram_err(&[OP_CLFSR_MICRON], err_clfsr);
+    mt_clfsr_err.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        mt_clfsr_err.sec().disable_micron_wear_leveling(),
+        Err(err_clfsr)
+    );
+    assert_eq!(mt_clfsr_err.opcodes().last(), Some(&OP_WRITE_DI));
+
+    // 6. Cleanup SPI error (`WRDI` fails) propagates when primary and `CLFSR` succeed.
+    let err_wrdi = ErrorCode::new_const(0xBEEF);
+    let mt_wrdi_err = FakeFlash::new(FlashVendor::Micron);
+    mt_wrdi_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_wrdi_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_wrdi_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[0xFF]);
+    mt_wrdi_err.preprogram_tx(&[OP_CLFSR_MICRON]);
+    mt_wrdi_err.preprogram_err(&[OP_WRITE_DI], err_wrdi);
+    assert_eq!(
+        mt_wrdi_err.sec().disable_micron_wear_leveling(),
+        Err(err_wrdi)
+    );
+    assert_eq!(mt_wrdi_err.opcodes().last(), Some(&OP_CLFSR_MICRON));
+
+    // 7. Primary error is preserved when cleanup (`CLFSR`) also fails, and `WRDI` still runs.
+    let mt_both_err = FakeFlash::new(FlashVendor::Micron);
+    mt_both_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_both_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_both_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_both_err.preprogram_wren_cmd(&wl_off_cmd);
+    mt_both_err.preprogram_tx(&rd_wl_status_cmd);
+    mt_both_err.preprogram_rx(&[OP_RDSR], &[0x00]);
+    mt_both_err.preprogram_rx(&[OP_GPRR_MICRON, 0x00], &[WEAR_LEVELING_STATUS_ON_MICRON]);
+    mt_both_err.preprogram_err(&[OP_CLFSR_MICRON], err_clfsr);
+    mt_both_err.preprogram_tx(&[OP_WRITE_DI]);
+    assert_eq!(
+        mt_both_err.sec().disable_micron_wear_leveling(),
+        Err(FLASH_GENERIC_SECURITY_OPERATION_FAILED)
+    );
+    assert_eq!(mt_both_err.opcodes().last(), Some(&OP_WRITE_DI));
 }

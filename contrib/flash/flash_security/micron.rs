@@ -12,9 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Micron (`0x20`, `MT25QL256` / `MT25QL01G`): Extended Device ID `MT25Q` vs. `N25Q` check and [`FlagStatusRegister`].
+//! Micron (`0x20`, `MT25QL256` / `MT25QL01G`): Extended Device ID `MT25Q` vs. `N25Q` check,
+//! [`FlagStatusRegister`], and automotive wear-leveling disable (`EFI 0x9B`).
 
+use crate::device::SecureSpiFlash;
 use bitfield_struct::bitfield;
+use mutask_spi::SpiHost;
+use mutask_types::error::ErrorCode;
+use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
 use zerocopy::FromBytes;
 use zerocopy::Immutable;
 use zerocopy::IntoBytes;
@@ -69,6 +74,22 @@ pub(crate) const OP_CLFSR_MICRON: u8 = 0x50;
 pub(crate) const OP_EN4B_MICRON: u8 = 0xB7;
 pub(crate) const OP_EX4B_MICRON: u8 = 0xE9;
 
+/// Extended Function Interface (`EFI 0x9B`) and General Purpose Read Register (`GPRR 0x96`)
+/// opcodes for Micron automotive features (MT25Q/MT25T Automotive Features Addendum Rev. E,
+/// Tables 7, 10, and 11).
+pub(crate) const OP_EFI_MICRON: u8 = 0x9B;
+pub(crate) const OP_GPRR_MICRON: u8 = 0x96;
+
+/// `EFI` sub-opcode and payload (`01h`/`FEh` inverse check) for `WEAR LEVELING OFF` (Table 7).
+pub(crate) const EFI_SUBOP_WEAR_LEVELING_OFF_MICRON: u8 = 0x17;
+pub(crate) const EFI_WEAR_LEVELING_OFF_CFG_MICRON: u8 = 0x01;
+pub(crate) const EFI_WEAR_LEVELING_OFF_INV_MICRON: u8 = 0xFE;
+
+/// `EFI` sub-opcode for `READ WEAR LEVELING STATUS` (Table 10) and `GPRR` byte 0 values (Table 11).
+pub(crate) const EFI_SUBOP_READ_WEAR_LEVELING_STATUS_MICRON: u8 = 0x9C;
+pub(crate) const WEAR_LEVELING_STATUS_OFF_MICRON: u8 = 0x00;
+pub(crate) const WEAR_LEVELING_STATUS_ON_MICRON: u8 = 0x01;
+
 /// 1-byte Micron Flag Status Register (`RDFSR 0x70`, MT25QL256 Table 25).
 #[bitfield(u8)]
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable)]
@@ -90,6 +111,64 @@ pub(crate) struct FlagStatusRegister {
     e_susp: bool,
     /// Bit 7 (`RDY`): Program or erase controller (`0` = Busy, `1` = Ready).
     ready: bool,
+}
+
+impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
+    fn read_micron_wear_leveling_status(&self) -> Result<u8, E> {
+        let [a0, a1, a2, a3] = 0u32.to_le_bytes();
+        self.transfer_req_resp(
+            &[
+                OP_EFI_MICRON,
+                EFI_SUBOP_READ_WEAR_LEVELING_STATUS_MICRON,
+                a0,
+                a1,
+                a2,
+                a3,
+            ],
+            &mut [],
+        )?;
+        self.wait_for_busy_to_clear()?;
+        let mut status = [0u8; 1];
+        self.transfer_req_resp(&[OP_GPRR_MICRON, 0x00], &mut status)?;
+        Ok(status[0])
+    }
+
+    /// Disables Micron automotive wear leveling (`9Bh/17h`) on `-0AAT` parts, clearing sticky
+    /// `FSR` and `WEL`.
+    ///
+    /// Automotive `-0AAT` parts ship with wear leveling enabled (`0x01`) and share the same JEDEC
+    /// ID & EDID as standard `-0SIT` parts (where `9Bh`/`96h` are unrecognized). Because
+    /// `READ WEAR LEVELING STATUS (9Bh/9Ch)` only reports sector `0x0000_0000` (which may have
+    /// been excluded via `9Bh/1Fh` while other sectors remain active), both `0x01` and `0x00`
+    /// execute idempotent global `WEAR LEVELING OFF (9Bh/17h/01h/FEh)` and verify `0x00`;
+    /// unrecognized values (e.g. `0xFF` on `-0SIT`) skip `9Bh/17h` and succeed after clearing
+    /// `FSR`/`WEL`.
+    pub(crate) fn disable_micron_wear_leveling(&self) -> Result<(), E> {
+        let res = match self.read_micron_wear_leveling_status() {
+            Ok(WEAR_LEVELING_STATUS_ON_MICRON | WEAR_LEVELING_STATUS_OFF_MICRON) => self
+                .wren_cmd_wait(&[
+                    OP_EFI_MICRON,
+                    EFI_SUBOP_WEAR_LEVELING_OFF_MICRON,
+                    EFI_WEAR_LEVELING_OFF_CFG_MICRON,
+                    EFI_WEAR_LEVELING_OFF_INV_MICRON,
+                ])
+                .and_then(|()| self.read_micron_wear_leveling_status())
+                .and_then(|status| {
+                    if status == WEAR_LEVELING_STATUS_OFF_MICRON {
+                        Ok(())
+                    } else {
+                        Err(E::from(FLASH_GENERIC_SECURITY_OPERATION_FAILED))
+                    }
+                }),
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        };
+        // Always clear sticky `FSR.1` and disarm `WEL`: on non-automotive `-0SIT` parts,
+        // `9Bh` is unrecognized and may leave `WEL` latched or set a protection error.
+        let clfsr_res = self.transfer_req_resp(&[OP_CLFSR_MICRON], &mut []);
+        let wrdi_res = self.write_disable();
+        res.and(clfsr_res).and(wrdi_res)
+    }
 }
 
 #[cfg(test)]

@@ -309,15 +309,21 @@ impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {
     }
 
     /// Restores a uniform post-reset security state across all supported vendors:
-    /// waits for `WIP` clearance, clears volatile DPBs (e.g. Macronix `GBULK`), and
-    /// re-locks SPBs (`SPBLK 0xA6`) when password protection (`PWDMLB = 0`) is active.
+    /// waits for `WIP` clearance, clears volatile DPBs (e.g. Macronix `GBULK`),
+    /// disables Micron automotive wear leveling (`-0AAT`), and re-locks SPBs
+    /// (`SPBLK 0xA6`) when password protection (`PWDMLB = 0`) is active.
     pub fn finalize_reset(&self) -> Result<(), E> {
         self.wait_for_busy_to_clear()?;
         self.clear_all_dpb()?;
+        let wl_res = if self.vendor == FlashVendor::Micron {
+            self.disable_micron_wear_leveling()
+        } else {
+            Ok(())
+        };
         if self.is_asp_mode()? && self.asp_password_lock()? {
             self.spb_lock()?;
         }
-        Ok(())
+        wl_res
     }
 
     /// Reports whether `WRSPB` / `ESSPB` can take effect (`SPBLK` deasserted in ASP mode).
