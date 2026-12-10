@@ -305,6 +305,7 @@ impl DataTransferSizeSupport {
     }
 }
 
+/// Table 23 — Interface Capability in TCG PC Client Platform TPM Profile Specification for TPM 2.0 | Version 1.05 | Revision 14 | 9/4/2020
 #[derive(Debug, PartialEq)]
 pub enum InterfaceVersion {
     Intf1_21OrEarlier = 0,
@@ -319,7 +320,7 @@ impl InterfaceVersion {
             0b001 => Self::Reserved,
             0b010 => Self::Intf1_3,
             0b011 => Self::Intf1_3ForTpm2_0,
-            0b100..0b111 => Self::Reserved,
+            0b100..=0b111 => Self::Reserved,
             _ => unreachable!(),
         }
     }
@@ -337,6 +338,7 @@ pub struct IntVector {
     _reserved: u8,
 }
 
+/// Table 34 in TCG PC Client Platform TPM Profile Specification for TPM 2.0 | Version 1.07
 #[bitfield(u32)]
 pub struct IntfCapability {
     #[bits(1)]
