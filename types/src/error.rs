@@ -282,9 +282,6 @@ pub const IPC_BAD_REQ: ErrorCode = ErrorCode::new_const(0xae1e_0004);
 /// instance of the expected response type.
 pub const IPC_BAD_RESP: ErrorCode = ErrorCode::new_const(0xae1e_0005);
 
-pub const USB_TRANSFER: ErrorPrefix = ErrorPrefix::new_const(0x5a12);
-pub const USB_TRANSFER_BUFFER_OVERFLOW: ErrorCode = USB_TRANSFER.sub_error(1);
-
 pub const KVS_ERROR_PREFIX: ErrorPrefix = ErrorPrefix::new_const(0x567a);
 pub const KVS_BUFFER_TOO_SMALL: ErrorCode = KVS_ERROR_PREFIX.sub_error(1);
 pub const KVS_KEY_TOO_LONG: ErrorCode = KVS_ERROR_PREFIX.sub_error(2);
