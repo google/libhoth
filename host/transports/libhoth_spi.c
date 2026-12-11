@@ -29,16 +29,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "libhoth_device.h"
-#include "libhoth_spi.h"
 #include "transports/libhoth_device.h"
 #include "transports/libhoth_ec.h"
 
 #define DID_VID_ADDR 0xD40F00
 
 #define SPI_NBITS_SINGLE 0x01
-#define SPI_NBITS_DUAL 0x02
-#define SPI_NBITS_QUAD 0x04
 
 static libhoth_error spi_err_posix(int errnum) {
   if (errnum == 0) {
