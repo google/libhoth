@@ -88,10 +88,6 @@ libhoth_error htool_exec_security_v2_serialized_cmd(
     const struct security_v2_serialized_param** response_params[],
     uint16_t response_param_count);
 
-// Copies the serialized param value into an output buffer
-int copy_param(const struct security_v2_serialized_param* param, void* output,
-               size_t output_size);
-
 // Returns the necessary padding given the size
 static inline size_t padding_size(uint16_t size) {
   size_t align = size % sizeof(uint32_t);

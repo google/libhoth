@@ -24,15 +24,6 @@
 extern "C" {
 #endif
 
-enum hoth_image {
-  HOTH_IMAGE_UNKNOWN = 0,
-  HOTH_IMAGE_RO,
-  HOTH_IMAGE_RW,
-  HOTH_IMAGE_RW_A = HOTH_IMAGE_RW,
-  HOTH_IMAGE_RO_B,
-  HOTH_IMAGE_RW_B
-};
-
 #define HOTH_CMD_FLASH_SPI_INFO 0x0018
 
 struct hoth_response_flash_spi_info {

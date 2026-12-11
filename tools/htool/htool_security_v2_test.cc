@@ -303,34 +303,3 @@ TEST_F(HtoolSecurityV2Test, SerializedCmdInsufficientBytesForValue) {
             LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
                                   LIBHOTH_ERR_FAIL));
 }
-
-TEST_F(HtoolSecurityV2Test, CopyParamSuccess) {
-  uint8_t param_storage[sizeof(struct security_v2_serialized_param) + 5];
-  struct security_v2_serialized_param* param =
-      (struct security_v2_serialized_param*)param_storage;
-  param->size = 5;
-  param->reserved = 0;
-  uint8_t value[] = {1, 2, 3, 4, 5};
-  memcpy(param->value, value, sizeof(value));
-
-  uint8_t output[5];
-  int status = copy_param(param, output, sizeof(output));
-
-  ASSERT_EQ(status, 0);
-  EXPECT_EQ(memcmp(output, value, sizeof(value)), 0);
-}
-
-TEST_F(HtoolSecurityV2Test, CopyParamSizeMismatch) {
-  uint8_t param_storage[sizeof(struct security_v2_serialized_param) + 5];
-  struct security_v2_serialized_param* param =
-      (struct security_v2_serialized_param*)param_storage;
-  param->size = 5;
-  param->reserved = 0;
-  uint8_t value[] = {1, 2, 3, 4, 5};
-  memcpy(param->value, value, sizeof(value));
-
-  uint8_t output[4];  // smaller output buffer
-  int status = copy_param(param, output, sizeof(output));
-
-  ASSERT_EQ(status, -1);
-}

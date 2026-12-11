@@ -261,17 +261,3 @@ libhoth_error htool_exec_security_v2_serialized_cmd(
   }
   return HOTH_SUCCESS;
 }
-
-int copy_param(const struct security_v2_serialized_param* param, void* output,
-               size_t output_size) {
-  if (param->size != output_size) {
-    fprintf(stderr,
-            "Parameter is too large (%u bytes) to fit in "
-            "the output buffer (%lu bytes)\n",
-            param->size, output_size);
-    return -1;
-  }
-
-  memcpy(output, param->value, output_size);
-  return 0;
-}
