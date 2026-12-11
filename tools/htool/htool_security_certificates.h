@@ -13,13 +13,9 @@ extern "C" {
 struct htool_invocation;
 struct security_v2_param;
 
-#define KEY_INFO_SIZE 4
-
 #define ALIAS_KEY_V0_SIZE 192
 
 #define ALIAS_KEY_V1_SIZE 224
-
-#define MAX_ALIAS_KEY_SIZE ALIAS_KEY_V1_SIZE
 
 #define NUM_OF_CERTS_WRITTEN 1
 

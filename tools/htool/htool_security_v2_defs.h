@@ -27,14 +27,4 @@ struct ec_p256_signature {
   uint8_t s[32];
 };
 
-// Elliptic Curve public key as per the NIST P256 standard. All fields are
-// little-endian with a 32-bit word size. p256_from_le_bin can be used to get a
-// usable pair of p256_ints.
-struct ec_p256_public_key {
-  // The x coordinate of the EC P256 public key. 32 bytes.
-  uint8_t q_a_x[32];
-  // The y coordinate of the EC P256 public key. 32 bytes.
-  uint8_t q_a_y[32];
-};
-
 #endif  // LIBHOTH_TOOLS_HTOOL_HTOOL_SECURITY_V2_DEFS_H_
