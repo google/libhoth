@@ -21,11 +21,19 @@ use zerocopy::KnownLayout;
 /// on 32-bit microcontrollers that can't efficiently read unaligned 32-bit
 /// words.
 #[derive(Clone, Copy, Default, Eq, PartialEq, FromBytes, IntoBytes, Immutable, KnownLayout)]
-#[repr(C)]
+#[repr(C, align(4))]
 pub struct U64Align4 {
     pub low: u32,
     pub high: u32,
 }
+
+// Keep 4-byte ABI alignment, 8-byte size, and (low, high) field offsets across targets.
+const _: () = {
+    assert!(core::mem::align_of::<U64Align4>() == 4);
+    assert!(core::mem::size_of::<U64Align4>() == 8);
+    assert!(core::mem::offset_of!(U64Align4, low) == 0);
+    assert!(core::mem::offset_of!(U64Align4, high) == 4);
+};
 
 impl U64Align4 {
     pub const fn new(val: u64) -> Self {
@@ -192,6 +200,17 @@ mod test {
             let mut buf = Buffer::<32>::new();
             uwrite!(&mut buf, "{:x}", U64Align4::new(15092135555144013982)).unwrap();
             assert_eq!(buf.as_bytes(), b"d17209536a66d89e");
+        }
+
+        let words: [u32; 3] = [0x8884_3461, 0xcd65_0941, 0];
+        let bytes = words.as_bytes();
+        assert!((&raw const words[0]).addr().is_multiple_of(4));
+        assert_eq!(
+            U64Align4::ref_from_bytes(&bytes[..8]).unwrap().get(),
+            0xcd65_0941_8884_3461
+        );
+        for off in 1..4 {
+            assert!(U64Align4::ref_from_bytes(&bytes[off..off + 8]).is_err());
         }
     }
 }
