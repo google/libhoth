@@ -154,6 +154,4 @@ int command_raw_host_command(const struct htool_invocation* inv) {
       return rv;
     }
   }
-
-  return 0;
 }
