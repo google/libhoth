@@ -82,6 +82,42 @@ gmock_dep = dependency('gmock', main: false, disabler: true, required: get_optio
 
 if gtest_dep.found() and gmock_dep.found()
     test(
+        'htool_mauv_test_asan',
+        executable(
+            'htool_mauv_test_asan_exe',
+            sources: [
+                'test/test_util.h',
+                'test/test_util.cc',
+                'htool_mauv.c',
+                'htool_mauv_test.cc',
+                '../../host/protocol/test/libhoth_device_mock.cc',
+            ],
+            include_directories: incdir,
+            link_with: [libhoth.get_static_lib()],
+            dependencies: [gtest_dep, gmock_dep],
+            c_args: ['-fsanitize=address'],
+            cpp_args: ['-fsanitize=address'],
+            link_args: ['-fsanitize=address'],
+        ),
+    )
+    test(
+        'htool_mauv_test',
+        executable(
+            'htool_mauv_test_exe',
+            sources: [
+                'test/test_util.h',
+                'test/test_util.cc',
+                'htool_mauv.c',
+                'htool_mauv_test.cc',
+                '../../host/protocol/test/libhoth_device_mock.cc',
+            ],
+            include_directories: incdir,
+            link_with: [libhoth.get_static_lib()],
+            dependencies: [gtest_dep, gmock_dep],
+        ),
+    )
+
+    test(
         'htool_provisioning_test_asan',
         executable(
             'htool_provisioning_test_asan_exe',

@@ -522,6 +522,32 @@ cc_test(
 )
 
 cc_library(
+    name = "opentitan_boot_svc",
+    srcs = ["opentitan_boot_svc.c"],
+    hdrs = ["opentitan_boot_svc.h"],
+    strip_include_prefix = "/host",
+    deps = [
+        ":host_cmd",
+        ":libhoth_status",
+        "//host/transports:libhoth_device",
+    ],
+)
+
+cc_test(
+    name = "opentitan_boot_svc_test",
+    srcs = ["opentitan_boot_svc_test.cc"],
+    deps = [
+        ":host_cmd",
+        ":libhoth_status",
+        ":opentitan_boot_svc",
+        "//host/protocol/test:libhoth_device_mock",
+        "//host/transports:libhoth_device",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "key_rotation",
     srcs = ["key_rotation.c"],
     hdrs = ["key_rotation.h"],
@@ -668,6 +694,7 @@ cc_test(
     name = "mauv_test",
     srcs = ["mauv_test.cc"],
     deps = [
+        ":host_cmd",
         ":mauv",
         "//host/protocol/test:libhoth_device_mock",
         "//host/transports:libhoth_device",

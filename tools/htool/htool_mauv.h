@@ -17,8 +17,17 @@
 
 #include "tools/common/htool_cmd.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 int htool_mauv_compiled(const struct htool_invocation* inv);
 int htool_mauv_effective(const struct htool_invocation* inv);
 int htool_mauv_update(const struct htool_invocation* inv);
+int htool_mauv_result(const struct htool_invocation* inv);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif  // LIBHOTH_TOOLS_HTOOL_HTOOL_MAUV_H_
