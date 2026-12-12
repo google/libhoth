@@ -266,6 +266,7 @@ fn encode_message_body<'a>(
             fixed_struct_size: _,
         } => {
             let mut reader = ProtoReader::new(proto_bytes);
+            let mut pending_tlvs = Vec::new();
             while !reader.is_eof() {
                 let (field_number, record) = reader.read_record()?;
 
@@ -387,9 +388,7 @@ fn encode_message_body<'a>(
                                 ProtoConvError::MessageNotFound(type_name.to_string())
                             })?;
 
-                        // Recursive call to encode_message (since it's a dynamic sub-TLV, it must have a header!)
-                        encode_message(desc_set, child_desc, child_bytes, out)?;
-                        exact_body_end = out.len() * 4;
+                        pending_tlvs.push((field_number, child_desc, child_bytes));
                     }
                     FieldLayout::ExtraData => {
                         let child_bytes = match record {
@@ -418,6 +417,16 @@ fn encode_message_body<'a>(
                         exact_body_end = target_end;
                     }
                 }
+            }
+
+            // Emit dynamic sub-TLVs in ascending protobuf field-number order so TLV
+            // output is canonical regardless of wire field order, while preserving
+            // the relative order of repeated elements.
+            pending_tlvs.sort_by_key(|(field_number, _, _)| *field_number);
+            for (_, child_desc, child_bytes) in pending_tlvs {
+                // Recursive call to encode_message (since it's a dynamic sub-TLV, it must have a header!)
+                encode_message(desc_set, child_desc, child_bytes, out)?;
+                exact_body_end = out.len() * 4;
             }
         }
         TlvLayout::BitPacked { fields, backing } => {
@@ -815,6 +824,106 @@ mod tests {
             accel_iter.next().is_none(),
             "Expected exactly three accelerators"
         );
+    }
+
+    #[test]
+    fn test_proto_to_tlv_out_of_order_fields() {
+        let id_bytes = protobuf::proto!(soc_rust_proto::CoreIdentifier {
+            model_id: 137,
+            revision: 3,
+        })
+        .serialize()
+        .expect("Failed to serialize CoreIdentifier");
+        let cache_bytes = protobuf::proto!(soc_rust_proto::CacheInfo {
+            level: 1,
+            size_kib: 64,
+            associativity: 8,
+        })
+        .serialize()
+        .expect("Failed to serialize CacheInfo");
+        let eu1_bytes = protobuf::proto!(soc_rust_proto::ExecutionUnit {
+            unit_type: 0,
+            pipeline_stages: 5,
+            state: soc_rust_proto::ExecutionUnitState::EuStateLarge,
+            power_mw: 350,
+        })
+        .serialize()
+        .expect("Failed to serialize first ExecutionUnit");
+        let eu2_bytes = protobuf::proto!(soc_rust_proto::ExecutionUnit {
+            unit_type: 1,
+            pipeline_stages: 8,
+            state: soc_rust_proto::ExecutionUnitState::EuStateIdle,
+            power_mw: 50,
+        })
+        .serialize()
+        .expect("Failed to serialize second ExecutionUnit");
+
+        let push_len_delimited = |buf: &mut Vec<u8>, field_number: u8, payload: &[u8]| {
+            assert!(payload.len() < 128);
+            buf.push((field_number << 3) | 2);
+            buf.push(payload.len() as u8);
+            buf.extend_from_slice(payload);
+        };
+        // Field 1 (base_frequency_mhz = 3600): tag (1 << 3) | 0 = 0x08, varint 3600 = [0x90, 0x1C]
+        let freq_field = [0x08u8, 0x90, 0x1C];
+
+        // 1. Reverse field-number order (4, 3, 3, 2, 1), as emitted by the C++ debug kernel.
+        let mut reverse_wire = Vec::new();
+        push_len_delimited(&mut reverse_wire, 4, &id_bytes);
+        push_len_delimited(&mut reverse_wire, 3, &eu1_bytes);
+        push_len_delimited(&mut reverse_wire, 3, &eu2_bytes);
+        push_len_delimited(&mut reverse_wire, 2, &cache_bytes);
+        reverse_wire.extend_from_slice(&freq_field);
+
+        // 2. Interleaved repeated field 3 around field 2 and scrambled fixed fields (3, 2, 4, 3, 1).
+        let mut interleaved_wire = Vec::new();
+        push_len_delimited(&mut interleaved_wire, 3, &eu1_bytes);
+        push_len_delimited(&mut interleaved_wire, 2, &cache_bytes);
+        push_len_delimited(&mut interleaved_wire, 4, &id_bytes);
+        push_len_delimited(&mut interleaved_wire, 3, &eu2_bytes);
+        interleaved_wire.extend_from_slice(&freq_field);
+
+        // Canonical ascending field-number TLV: CORE fixed fields, then CACH (2), EXEU #1 (3), EXEU #2 (3).
+        let mut expected = Vec::new();
+        expected.extend_from_slice(b"CORE");
+        expected.extend_from_slice(&[0x10, 0x00, 0x00, 0x00]); // word_len: 16, reserved: 0, flags: 0
+        expected.extend_from_slice(&3600u32.to_le_bytes()); // base_frequency_mhz (offset 0)
+        expected.extend_from_slice(&137u32.to_le_bytes()); // id.model_id (offset 4)
+        expected.extend_from_slice(&3u32.to_le_bytes()); // id.revision (offset 8)
+
+        expected.extend_from_slice(b"CACH");
+        expected.extend_from_slice(&[0x03, 0x00, 0x00, 0x00]); // word_len: 3
+        expected.extend_from_slice(&1u32.to_le_bytes());
+        expected.extend_from_slice(&64u32.to_le_bytes());
+        expected.extend_from_slice(&8u32.to_le_bytes());
+
+        expected.extend_from_slice(b"EXEU");
+        expected.extend_from_slice(&[0x02, 0x00, 0x00, 0x00]); // word_len: 2
+        expected.extend_from_slice(&[0, 5, 150, 0]);
+        expected.extend_from_slice(&350u16.to_le_bytes());
+        expected.extend_from_slice(&[0u8; 2]);
+
+        expected.extend_from_slice(b"EXEU");
+        expected.extend_from_slice(&[0x02, 0x00, 0x00, 0x00]); // word_len: 2
+        expected.extend_from_slice(&[1, 8, 0, 0]);
+        expected.extend_from_slice(&50u16.to_le_bytes());
+        expected.extend_from_slice(&[0u8; 2]);
+
+        let reverse_tlv = proto_to_tlv(
+            soc_descriptor::descriptor_set(),
+            "openprot.tlv.test.soc.CpuCore",
+            &reverse_wire,
+        )
+        .expect("Failed to convert reverse-order CpuCore wire bytes to TLV");
+        assert_eq!(reverse_tlv.as_bytes(), expected);
+
+        let interleaved_tlv = proto_to_tlv(
+            soc_descriptor::descriptor_set(),
+            "openprot.tlv.test.soc.CpuCore",
+            &interleaved_wire,
+        )
+        .expect("Failed to convert interleaved CpuCore wire bytes to TLV");
+        assert_eq!(interleaved_tlv.as_bytes(), expected);
     }
 
     #[test]
