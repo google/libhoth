@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef CONTRIB_CRYPTO_SHAKE_H_
-#define CONTRIB_CRYPTO_SHAKE_H_
+#ifndef SHARED_CRYPTO_SHAKE_H_
+#define SHARED_CRYPTO_SHAKE_H_
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mutask/contrib/crypto/shake_rust_bindings.h"
+#include "shared/crypto/shake_rust_bindings.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,27 +27,27 @@ extern "C" {
 /**
  * Initializes a SHAKE256 context.
  */
-void mutask_shake256_init(MutaskShake256Context* ctx);
+void openprot_shake256_init(OpenprotShake256Context* ctx);
 
 /**
  * Absorbs input bytes incrementally into the SHAKE256 context.
  */
-void mutask_shake256_absorb(MutaskShake256Context* ctx, const uint8_t* in,
-                            size_t in_len);
+void openprot_shake256_absorb(OpenprotShake256Context* ctx, const uint8_t* in,
+                              size_t in_len);
 
 /**
  * Squeezes output bytes from the SHAKE256 context.
  */
-void mutask_shake256_squeeze(MutaskShake256Context* ctx, uint8_t* out,
-                             size_t out_len);
+void openprot_shake256_squeeze(OpenprotShake256Context* ctx, uint8_t* out,
+                               size_t out_len);
 
 /**
  * Frees any resources associated with the SHAKE256 context.
  */
-void mutask_shake256_free(MutaskShake256Context* ctx);
+void openprot_shake256_free(OpenprotShake256Context* ctx);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif  // CONTRIB_CRYPTO_SHAKE_H_
+#endif  // SHARED_CRYPTO_SHAKE_H_
