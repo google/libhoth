@@ -60,5 +60,4 @@ int htool_sbs_single_run(const struct htool_invocation* inv) {
     fprintf(stderr, "Invalid subcommand: %s\n", subcommand);
     return -1;
   }
-  return 0;
 }

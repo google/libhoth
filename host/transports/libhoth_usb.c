@@ -335,7 +335,6 @@ libhoth_error libhoth_usb_send_request(struct libhoth_device* dev,
     default:
       return usb_err_libhoth(LIBHOTH_ERR_INTERFACE_NOT_FOUND);
   }
-  return usb_err_libusb(LIBUSB_ERROR_NOT_SUPPORTED);
 }
 
 libhoth_error libhoth_usb_receive_response(struct libhoth_device* dev,
@@ -362,7 +361,6 @@ libhoth_error libhoth_usb_receive_response(struct libhoth_device* dev,
     default:
       return usb_err_libhoth(LIBHOTH_ERR_INTERFACE_NOT_FOUND);
   }
-  return usb_err_libusb(LIBUSB_ERROR_NOT_SUPPORTED);
 }
 
 libhoth_error libhoth_usb_close(struct libhoth_device* dev) {
