@@ -38,4 +38,8 @@ rust_test(
     size = "small",
     crate = ":imgdesc",
     edition = "2024",
+    deps = [
+        "//shared/crypto:sha256_sw",
+        "//shared/openprot/proto:identity_tlv",
+    ],
 )
