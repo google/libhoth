@@ -1460,3 +1460,1381 @@ mod streaming_scanner_tests {
         assert!(toctou_orch.swapped_sigc.get());
     }
 }
+
+#[cfg(test)]
+mod reference_oracle {
+    //! Minimal, whole-buffer in-memory reference oracle used exclusively in unit tests as
+    //! differential ground truth for the streaming `IMGC` and `KROT` engine.
+
+    use super::*;
+    use crate::ImgDescCrypto;
+    use crate::ValidationOptions;
+    use crate::validator::check_header_allow_padding;
+    use crate::validator::for_each_child_exact;
+    use crate::validator::validate_imgd_structure_with_options;
+    use crate::validator::validate_sigc_structure;
+    use crate::verify_imgd_sigc_with_crypto;
+    use crate::verify_sigc_with_crypto;
+    use crypto_tlv::SignatureContainerExt;
+    use imgdesc_tlv::ImageDescriptorContainerExt;
+
+    pub fn oracle_validate_imgc<'a>(
+        source_bytes: &'a [u8],
+        offset: usize,
+        options: &ValidationOptions,
+    ) -> Result<
+        (
+            TlvItem<'a, ImageDescriptorContainer>,
+            TlvItem<'a, ImageDescriptor>,
+            usize,
+        ),
+        ValidationError,
+    > {
+        let hdr_end = offset
+            .checked_add(8)
+            .ok_or(ValidationError::MalformedTlvStream)?;
+        let hdr_bytes = source_bytes
+            .get(offset..hdr_end)
+            .ok_or(ValidationError::MalformedTlvStream)?;
+        let hdr = TlvHeader::read_from_bytes(hdr_bytes)
+            .map_err(|_| ValidationError::MalformedTlvStream)?;
+        check_header_no_padding(&hdr)?;
+
+        let total_bytes = (2usize
+            .checked_add(usize::from(hdr.word_len))
+            .ok_or(ValidationError::MalformedTlvStream)?)
+        .checked_mul(4)
+        .ok_or(ValidationError::MalformedTlvStream)?;
+        let end = offset
+            .checked_add(total_bytes)
+            .ok_or(ValidationError::MalformedTlvStream)?;
+        let imgc_bytes = source_bytes
+            .get(offset..end)
+            .ok_or(ValidationError::MalformedTlvStream)?;
+
+        let first = parse_single_root(imgc_bytes)?;
+        if first.container.header.tag != ImageDescriptorContainer::TAG {
+            return Err(ValidationError::MissingImageDescriptor);
+        }
+        let imgc = first
+            .cast::<ImageDescriptorContainer>()
+            .ok_or(ValidationError::MalformedTlvStream)?;
+        let total_bytes_u32 =
+            u32::try_from(total_bytes).map_err(|_| ValidationError::MalformedTlvStream)?;
+
+        let mut found_imgd: Option<TlvItem<'a, ImageDescriptor>> = None;
+        let mut sigc_count = 0usize;
+        let mut seen_non_imgd = false;
+
+        for_each_child_exact(imgc.extra, |child| {
+            if child.container.header.tag == ImageDescriptor::TAG {
+                if seen_non_imgd {
+                    return Err(ValidationError::OutOfOrderOrInterleavedSubTlv);
+                }
+                if found_imgd.is_some() {
+                    return Err(ValidationError::DuplicateImageDescriptor);
+                }
+                let imgd = child
+                    .cast::<ImageDescriptor>()
+                    .ok_or(ValidationError::MalformedTlvStream)?;
+                validate_imgd_structure_with_options(&imgd, options, Some(total_bytes_u32))?;
+                found_imgd = Some(imgd);
+            } else if child.container.header.tag == SignatureContainer::TAG {
+                seen_non_imgd = true;
+                let sigc = child
+                    .cast::<SignatureContainer>()
+                    .ok_or(ValidationError::MalformedSignatureContainer)?;
+                validate_sigc_structure(&sigc)?;
+                sigc_count = sigc_count
+                    .checked_add(1)
+                    .ok_or(ValidationError::MalformedTlvStream)?;
+            } else {
+                seen_non_imgd = true;
+                check_header_allow_padding(
+                    &child.container.header,
+                    &child.container.payload,
+                    false,
+                )?;
+            }
+            Ok(())
+        })?;
+
+        let imgd = found_imgd.ok_or(ValidationError::MissingImageDescriptor)?;
+        if sigc_count == 0 {
+            return Err(ValidationError::MissingSignatureContainer);
+        }
+        Ok((imgc, imgd, sigc_count))
+    }
+
+    pub fn oracle_verify_krr<C: ImgDescCrypto + ?Sized>(
+        crypto: &C,
+        imgc: &TlvItem<'_, ImageDescriptorContainer>,
+        imgd: &TlvItem<'_, ImageDescriptor>,
+        krot: &TlvItem<'_, KeyRotationRecord>,
+    ) -> Result<VerifiedSigcInfo, ValidationError> {
+        let vers = imgd.version().ok_or(ValidationError::MissingVersion)?;
+        if !constant_time_eq(&krot.data.image_vendor.name, &vers.data.image_vendor.name)
+            || !constant_time_eq(&krot.data.image_family.name, &vers.data.image_family.name)
+        {
+            return Err(ValidationError::VendorOrFamilyMismatch);
+        }
+        let legacy_image_family = krot.legacy_image_family().map(|lgif| lgif.data.family);
+        let imgd_bytes = imgd.container.as_bytes();
+        let imgd_digest = compute_imgd_digest(imgd);
+        let iddg_matched = krot.img_descriptor_digest().any(|iddg| {
+            iddg.sha2_256()
+                .is_some_and(|sh22| constant_time_eq(sh22.data.data.as_bytes(), &imgd_digest))
+        });
+
+        let mut found_authorized = false;
+        let mut saw_allowed_domain = false;
+        let mut saw_krot_matched_disallowed_domain = false;
+        let mut saw_any_disallowed_domain = false;
+        let mut last_untrusted_domain = KeyDomain::UNSPECIFIED;
+
+        for (sigc_idx, sigc) in imgc.signature().enumerate() {
+            let pkey = sigc
+                .public_key()
+                .ok_or(ValidationError::MalformedSignatureContainer)?;
+            let domain_ok =
+                key_domain_matches_image_domain(pkey.data.key_domain, vers.data.image_domain);
+            if domain_ok {
+                saw_allowed_domain = true;
+                last_untrusted_domain = pkey.data.key_domain;
+            } else {
+                saw_any_disallowed_domain = true;
+            }
+            let matched_kfip = krot.fingerprint().enumerate().find_map(|(kfip_idx, kfip)| {
+                if verify_public_key_matches_fingerprint(&pkey, &kfip) {
+                    u16::try_from(kfip_idx).ok()
+                } else {
+                    None
+                }
+            });
+
+            if domain_ok && (matched_kfip.is_some() || iddg_matched) {
+                found_authorized = true;
+                match verify_sigc_with_crypto(crypto, imgd_bytes, &sigc) {
+                    Ok(()) => {
+                        return Ok(VerifiedSigcInfo {
+                            sigc_idx,
+                            key_index: matched_kfip.unwrap_or(u16::MAX),
+                            imgd_digest,
+                            pkey_sha256: sha256(pkey.container.as_bytes()),
+                            legacy_image_family,
+                        });
+                    }
+                    Err(e @ ValidationError::CryptoBackendError(_)) => return Err(e),
+                    Err(_) => {}
+                }
+            } else if !domain_ok && (matched_kfip.is_some() || iddg_matched) {
+                saw_krot_matched_disallowed_domain = true;
+            }
+        }
+
+        if found_authorized {
+            Err(ValidationError::InvalidSignature)
+        } else if saw_krot_matched_disallowed_domain
+            || (saw_any_disallowed_domain && !saw_allowed_domain)
+        {
+            Err(ValidationError::KeyDomainMismatch)
+        } else {
+            Err(ValidationError::UntrustedOrRevokedKey {
+                key_domain: last_untrusted_domain,
+            })
+        }
+    }
+
+    pub fn oracle_verify_self_consistent<C: ImgDescCrypto + ?Sized>(
+        crypto: &C,
+        imgc: &TlvItem<'_, ImageDescriptorContainer>,
+        imgd: &TlvItem<'_, ImageDescriptor>,
+    ) -> Result<VerifiedSigcInfo, ValidationError> {
+        let mut has_sigc = false;
+        let mut first_pkey_sha256 = [0u8; 32];
+        for (idx, sigc) in imgc.signature().enumerate() {
+            verify_imgd_sigc_with_crypto(crypto, imgd, &sigc)?;
+            if idx == 0 {
+                let pkey = sigc
+                    .public_key()
+                    .ok_or(ValidationError::MalformedSignatureContainer)?;
+                first_pkey_sha256 = sha256(pkey.container.as_bytes());
+            }
+            has_sigc = true;
+        }
+        if !has_sigc {
+            return Err(ValidationError::NoValidSignatureFound);
+        }
+        Ok(VerifiedSigcInfo {
+            sigc_idx: 0,
+            key_index: u16::MAX,
+            imgd_digest: compute_imgd_digest(imgd),
+            pkey_sha256: first_pkey_sha256,
+            legacy_image_family: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod differential_tests {
+    use super::reference_oracle::*;
+    use super::*;
+    use crate::IMG_DESCRIPTOR_MAGIC;
+    use crate::ImgDescCrypto;
+    use crate::ValidationOptions;
+    use crate::test_mock_mldsa44::MLDSA44_PUBLIC_KEY_BYTES;
+    use crate::test_mock_mldsa44::mock_mldsa44_pub_from_seed;
+    use crate::test_mock_mldsa44::mock_mldsa44_sign;
+    use crate::test_mock_mldsa44::mock_mldsa44_verify;
+    use crate::verify_imgd_sigc_with_crypto;
+    use crypto_tlv::HybridP256MlDsa44Fingerprint;
+    use crypto_tlv::HybridP256MlDsa44PublicMaterial;
+    use crypto_tlv::MlDsa44Fingerprint;
+    use crypto_tlv::MlDsa44PublicMaterial;
+    use crypto_tlv::P256Fingerprint;
+    use crypto_tlv::P256PublicMaterial;
+    use crypto_tlv::Sha2_256Digest;
+    use crypto_tlv::SlhDsaPublicMaterial;
+    use identity_tlv::ImageFamily;
+    use identity_tlv::ImageVendor;
+    use imgdesc_tlv::ImageDomain;
+    use imgdesc_tlv::ImageVersion;
+    use imgdesc_tlv::PayloadVersion;
+    use imgdesc_tlv::Region;
+    use imgdesc_tlv::RegionFlags;
+    use imgdesc_tlv::Timestamp;
+    use key_rotation_tlv::ImgDescriptorDigest;
+    use key_rotation_tlv::KeyFingerprint;
+    use key_rotation_tlv::LegacyImageFamily;
+    use openprot_fingerprints::FingerprintableKey;
+    use openprot_sha256_sw::Sha256;
+    use openprot_tlv::TlvBuilder;
+
+    struct OptsValidator(ValidationOptions);
+    impl StructureValidator for OptsValidator {
+        fn validation_options(&self) -> ValidationOptions {
+            self.0
+        }
+    }
+
+    struct DiffCrypto;
+    impl ImgDescCrypto for DiffCrypto {
+        fn ecdsa_p256_verify(
+            &self,
+            pub_key_x: &[u8; 32],
+            pub_key_y: &[u8; 32],
+            message: &[u8],
+            sig_r: &[u8; 32],
+            sig_s: &[u8; 32],
+        ) -> Result<bool, ValidationError> {
+            let hash = openprot_sha256_sw::sha256(message);
+            let mut h1 = Sha256::new();
+            h1.update(pub_key_x);
+            h1.update(&hash);
+            let exp_r = h1.finalize();
+            let mut h2 = Sha256::new();
+            h2.update(pub_key_y);
+            h2.update(&hash);
+            let exp_s = h2.finalize();
+            Ok(constant_time_eq(sig_r, &exp_r) && constant_time_eq(sig_s, &exp_s))
+        }
+
+        fn mldsa44_verify(
+            &self,
+            pub_key: &[u8; 1312],
+            signature: &[u8; 2420],
+            message: &[u8],
+        ) -> Result<bool, ValidationError> {
+            Ok(mock_mldsa44_verify(pub_key, signature, message))
+        }
+    }
+
+    struct DiffVerifier<'a> {
+        krot: Option<&'a TlvItem<'a, KeyRotationRecord>>,
+    }
+    impl DescriptorVerifier for DiffVerifier<'_> {
+        fn verify_signature_container(
+            &self,
+            imgd: &TlvItem<'_, ImageDescriptor>,
+            sigc: &TlvItem<'_, SignatureContainer>,
+        ) -> Result<(), ValidationError> {
+            verify_imgd_sigc_with_crypto(&DiffCrypto, imgd, sigc)
+        }
+
+        fn verify_streamed_signatures<S: DescriptorSource + ?Sized>(
+            &self,
+            source: &S,
+            imgd: &TlvItem<'_, ImageDescriptor>,
+            sigc_spans: &[SigcSpan],
+            work_buf: &mut [u32],
+        ) -> Result<VerifiedSigcInfo, ValidationError> {
+            if let Some(krot) = self.krot {
+                let mut authorized = [AuthorizedSigc::default(); MAX_STREAMED_SIGCS];
+                verify_krr_authorized_spans_streaming(
+                    source,
+                    self,
+                    krot,
+                    imgd,
+                    sigc_spans,
+                    work_buf,
+                    &mut authorized,
+                )
+            } else {
+                verify_self_consistent_sigcs_streaming(source, self, imgd, sigc_spans, work_buf)
+            }
+        }
+    }
+
+    struct UnusedHasher;
+    impl RegionHasher for UnusedHasher {
+        fn verify_measurement_group<I>(
+            &self,
+            _group: u32,
+            _alg: crate::HashAlgorithm,
+            _expected_digest: &[u8],
+            _spans: I,
+        ) -> Result<(), ValidationError>
+        where
+            I: Iterator<Item = crate::ByteSpan>,
+        {
+            Ok(())
+        }
+    }
+
+    fn mock_ecdsa_sign(x: &[u8; 32], y: &[u8; 32], hash: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
+        let mut h1 = Sha256::new();
+        h1.update(x);
+        h1.update(hash);
+        let r = h1.finalize();
+        let mut h2 = Sha256::new();
+        h2.update(y);
+        h2.update(hash);
+        let s = h2.finalize();
+        (r, s)
+    }
+
+    fn opts_4k(expected_offset: Option<u32>, flash_size: Option<u32>) -> ValidationOptions {
+        ValidationOptions {
+            expected_descriptor_offset: expected_offset,
+            flash_size,
+            max_imgd_bytes: None,
+            descriptor_alignment: 0x1000,
+            region_alignment: 0x1000,
+            write_protect_alignment: 0x1000,
+            require_ascii_names: true,
+        }
+    }
+
+    fn build_basic_imgd(buf: &mut [u32], desc_offset: u32, desc_reg_size: u32) -> &[u8] {
+        let (imgd, mut b) = TlvBuilder::new::<ImageDescriptor>(buf).unwrap();
+        imgd.identifier = *IMG_DESCRIPTOR_MAGIC;
+        imgd.descriptor_offset = desc_offset;
+        b.add_in::<PayloadVersion, _>(|vers, vb| {
+            vers.security_version = 3;
+            vers.image_vendor = ImageVendor {
+                name: *b"GOOGLE\0\0",
+            };
+            vers.image_family = ImageFamily {
+                name: *b"FAM1\0\0\0\0",
+            };
+            vers.image_domain = ImageDomain::PROD;
+            vers.image_timestamp = Timestamp { lo: 42, hi: 0 };
+            let _ = vb.add_with_ext::<ImageVersion>(b"2.0.0")?;
+            Ok(())
+        })
+        .unwrap();
+        *b.add::<Region>().unwrap() = Region {
+            name: *b"IMGDESC\0",
+            offset: desc_offset,
+            size: desc_reg_size,
+            measurement_group: 0,
+            version: 1,
+            flags: RegionFlags::new().with_write_protect(true),
+        };
+        b.finish().into_bytes(buf).unwrap()
+    }
+
+    fn add_p256_sigc(
+        b: &mut TlvBuilder<'_>,
+        imgd_digest: &[u8; 32],
+        pk_x: &[u8; 32],
+        pk_y: &[u8; 32],
+        key_domain: KeyDomain,
+    ) {
+        let (r, s) = mock_ecdsa_sign(pk_x, pk_y, imgd_digest);
+        b.add_in::<SignatureContainer, _>(|_, sb| {
+            sb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = key_domain;
+                let k = pb.add::<P256PublicMaterial>()?;
+                k.x.as_mut_bytes().copy_from_slice(pk_x);
+                k.y.as_mut_bytes().copy_from_slice(pk_y);
+                Ok(())
+            })?;
+            sb.add_in::<Signature, _>(|_, sigb| {
+                let sig = sigb.add::<P256Signature>()?;
+                sig.r.as_mut_bytes().copy_from_slice(&r);
+                sig.s.as_mut_bytes().copy_from_slice(&s);
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn add_ml44_sigc(
+        b: &mut TlvBuilder<'_>,
+        imgd_bytes: &[u8],
+        seed: &[u8; 32],
+        key_domain: KeyDomain,
+    ) -> [u8; MLDSA44_PUBLIC_KEY_BYTES] {
+        let mldsa_pk = mock_mldsa44_pub_from_seed(seed);
+        let mldsa_sig = mock_mldsa44_sign(&mldsa_pk, imgd_bytes);
+        b.add_in::<SignatureContainer, _>(|_, sb| {
+            sb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = key_domain;
+                let k = pb.add::<MlDsa44PublicMaterial>()?;
+                k.mldsa = mldsa_pk;
+                Ok(())
+            })?;
+            sb.add_in::<Signature, _>(|_, sigb| {
+                let sig = sigb.add::<MlDsa44Signature>()?;
+                sig.mldsa = mldsa_sig;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        mldsa_pk
+    }
+
+    fn add_m4p2_sigc(
+        b: &mut TlvBuilder<'_>,
+        imgd_bytes: &[u8],
+        imgd_digest: &[u8; 32],
+        pk_x: &[u8; 32],
+        pk_y: &[u8; 32],
+        seed: &[u8; 32],
+        key_domain: KeyDomain,
+    ) -> [u8; MLDSA44_PUBLIC_KEY_BYTES] {
+        let mldsa_pk = mock_mldsa44_pub_from_seed(seed);
+        let mldsa_sig = mock_mldsa44_sign(&mldsa_pk, imgd_bytes);
+        let (r, s) = mock_ecdsa_sign(pk_x, pk_y, imgd_digest);
+        b.add_in::<SignatureContainer, _>(|_, sb| {
+            sb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = key_domain;
+                let k = pb.add::<HybridP256MlDsa44PublicMaterial>()?;
+                k.x.as_mut_bytes().copy_from_slice(pk_x);
+                k.y.as_mut_bytes().copy_from_slice(pk_y);
+                k.mldsa = mldsa_pk;
+                Ok(())
+            })?;
+            sb.add_in::<Signature, _>(|_, sigb| {
+                let sig = sigb.add::<HybridP256MlDsa44Signature>()?;
+                sig.r.as_mut_bytes().copy_from_slice(&r);
+                sig.s.as_mut_bytes().copy_from_slice(&s);
+                sig.mldsa = mldsa_sig;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        mldsa_pk
+    }
+
+    fn add_spx_sigc(b: &mut TlvBuilder<'_>, pk_word: u32, key_domain: KeyDomain) {
+        b.add_in::<SignatureContainer, _>(|_, sb| {
+            sb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = key_domain;
+                let k = pb.add::<SlhDsaPublicMaterial>()?;
+                k.slhdsa = [pk_word; 8];
+                Ok(())
+            })?;
+            sb.add_in::<Signature, _>(|_, sigb| {
+                let sig = sigb.add::<SlhDsaSignature>()?;
+                sig.slhdsa[0] = pk_word;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Asserts exact equivalence between streaming validation + optional KRR/self verification
+    /// and the whole-buffer reference oracle.
+    fn assert_equiv_structure_and_auth(
+        source_bytes: &[u8],
+        offset: usize,
+        options: &ValidationOptions,
+        krot: Option<&TlvItem<'_, KeyRotationRecord>>,
+        imgd_buf_words: usize,
+    ) -> Result<(usize, Option<VerifiedSigcInfo>), ValidationError> {
+        let oracle_struct = oracle_validate_imgc(source_bytes, offset, options);
+
+        let source = SliceSource(source_bytes);
+        let validator = OptsValidator(*options);
+        let mut imgd_backing = [0u32; 1024];
+        let mut work_buf = [0u32; SIGC_WORK_WORDS];
+        let mut spans = [SigcSpan::default(); MAX_STREAMED_SIGCS];
+        let stream_struct = stream_and_validate_imgc(
+            &source,
+            offset,
+            &validator,
+            &mut imgd_backing[..imgd_buf_words],
+            &mut work_buf,
+            &mut spans,
+        );
+
+        let verifier = DiffVerifier { krot };
+        let mut orch_imgd_backing = [0u32; 1024];
+        let mut orch_work = [0u32; SIGC_WORK_WORDS];
+        let mut orch_spans = [SigcSpan::default(); MAX_STREAMED_SIGCS];
+        let orch_res = verify_descriptor_streaming(
+            &source,
+            offset,
+            &validator,
+            &verifier,
+            None::<(&UnusedHasher, _)>,
+            &mut orch_imgd_backing[..imgd_buf_words],
+            &mut orch_work,
+            &mut orch_spans,
+        );
+
+        match (&oracle_struct, &stream_struct) {
+            (Ok((_, o_imgd, o_sigcs)), Ok((s_imgd, s_sigcs))) => {
+                assert_eq!(o_imgd.container.as_bytes(), s_imgd.container.as_bytes());
+                assert_eq!(o_sigcs, s_sigcs);
+            }
+            (Err(o_err), Err(s_err)) => {
+                assert_eq!(
+                    o_err, s_err,
+                    "oracle error {o_err:?} != streaming error {s_err:?}"
+                );
+                assert_eq!(orch_res.err(), Some(*s_err));
+                return Err(*s_err);
+            }
+            (o, s) => panic!(
+                "oracle ({:?}) and streaming ({:?}) disagreed on structure",
+                o.as_ref().map(|(_, _, c)| *c),
+                s.as_ref().map(|(_, c)| *c),
+            ),
+        }
+
+        let (o_imgc, o_imgd, _) = oracle_struct.unwrap();
+        let (s_imgd, s_sigcs) = stream_struct.unwrap();
+
+        let (o_auth, s_auth) = if let Some(krot_item) = krot {
+            let mut authorized = [AuthorizedSigc::default(); MAX_STREAMED_SIGCS];
+            (
+                oracle_verify_krr(&DiffCrypto, &o_imgc, &o_imgd, krot_item),
+                verify_krr_authorized_spans_streaming(
+                    &source,
+                    &verifier,
+                    krot_item,
+                    &s_imgd,
+                    &spans[..s_sigcs],
+                    &mut work_buf,
+                    &mut authorized,
+                ),
+            )
+        } else {
+            (
+                oracle_verify_self_consistent(&DiffCrypto, &o_imgc, &o_imgd),
+                verify_self_consistent_sigcs_streaming(
+                    &source,
+                    &verifier,
+                    &s_imgd,
+                    &spans[..s_sigcs],
+                    &mut work_buf,
+                ),
+            )
+        };
+        assert_eq!(o_auth, s_auth, "auth mismatch between oracle and streaming");
+        match (&s_auth, &orch_res) {
+            (Ok(s_info), Ok((o2_imgd, o2_sigcs, o2_info))) => {
+                assert_eq!(o2_imgd.container.as_bytes(), s_imgd.container.as_bytes());
+                assert_eq!(*o2_sigcs, s_sigcs);
+                assert_eq!(o2_info, s_info);
+            }
+            (Err(s_e), Err(o2_e)) => assert_eq!(s_e, o2_e),
+            _ => panic!("verify_descriptor_streaming disagreed with step-by-step streaming"),
+        }
+        let info = s_auth?;
+        Ok((s_sigcs, Some(info)))
+    }
+
+    #[test]
+    fn test_differential_valid_algorithms_multi_sigc_oversized_and_offset() {
+        let mut imgd_buf = [0u32; 256];
+        let imgd_bytes = build_basic_imgd(&mut imgd_buf, 0x2000, 0x8000);
+        let imgd_item = TlvData::overlay_bytes(imgd_bytes)
+            .unwrap()
+            .iter::<ImageDescriptor>()
+            .next()
+            .unwrap();
+        let imgd_digest = compute_imgd_digest(&imgd_item);
+        let opts = opts_4k(Some(0x2000), Some(0x1_0000));
+
+        let pk_x = [0x31u8; 32];
+        let pk_y = [0x41u8; 32];
+        let seed_a = [0x51u8; 32];
+        let seed_b = [0x61u8; 32];
+
+        // 1. Valid P256 at non-zero flash offset (0x2000 inside 64 KiB flash):
+        let mut p256_imgc_buf = [0u32; 512];
+        let (_, mut b) = TlvBuilder::new::<ImageDescriptorContainer>(&mut p256_imgc_buf).unwrap();
+        b.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(&mut b, &imgd_digest, &pk_x, &pk_y, KeyDomain::PAYLOAD_PROD);
+        let p256_bytes = b.finish().into_bytes(&p256_imgc_buf).unwrap();
+
+        let mut flash = [0xFFu32; 0x4000]; // 64 KiB (4-byte aligned)
+        let off = 0x2000usize;
+        flash.as_mut_bytes()[off..off + p256_bytes.len()].copy_from_slice(p256_bytes);
+        assert_eq!(
+            peek_streamed_imgd_words(&SliceSource(flash.as_bytes()), off).unwrap() * 4,
+            imgd_bytes.len()
+        );
+        let (sigcs, info) =
+            assert_equiv_structure_and_auth(flash.as_bytes(), off, &opts, None, 512).unwrap();
+        assert_eq!(sigcs, 1);
+        assert_eq!(info.unwrap().imgd_digest, imgd_digest);
+
+        // 2. Valid ML44:
+        let mut ml44_buf = [0u32; 1536];
+        let (_, mut mb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut ml44_buf).unwrap();
+        mb.add_copy(&imgd_item).unwrap();
+        let ml44_pk = add_ml44_sigc(&mut mb, imgd_bytes, &seed_a, KeyDomain::PAYLOAD_PROD);
+        let ml44_bytes = mb.finish().into_bytes(&ml44_buf).unwrap();
+        assert_equiv_structure_and_auth(ml44_bytes, 0, &opts_4k(None, None), None, 512).unwrap();
+
+        // 3. Dual M4P2 (> 6 KiB total IMGC!) + unknown forward-compatible child TLV:
+        let mut dual_buf = [0u32; 2560];
+        let (_, mut db) = TlvBuilder::new::<ImageDescriptorContainer>(&mut dual_buf).unwrap();
+        db.add_copy(&imgd_item).unwrap();
+        let _ = add_m4p2_sigc(
+            &mut db,
+            imgd_bytes,
+            &imgd_digest,
+            &[0x11u8; 32],
+            &[0x22u8; 32],
+            &seed_a,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        let m4p2_pk2 = add_m4p2_sigc(
+            &mut db,
+            imgd_bytes,
+            &imgd_digest,
+            &pk_x,
+            &pk_y,
+            &seed_b,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        let dual_base = db.finish().into_bytes(&dual_buf).unwrap();
+        // Append an unknown forward-compatible child TLV with 2-byte zero padding:
+        let mut dual_ext = [0u32; 2600];
+        let base_words = dual_base.len() / 4;
+        dual_ext[..base_words].copy_from_slice(&dual_buf[..base_words]);
+        dual_ext[base_words] = u32::from_le_bytes(*b"FUTR");
+        dual_ext[base_words + 1] = 0x0200_0001; // word_len = 1, padding_bytes = 2
+        dual_ext[base_words + 2] = 0x0000_5A42; // 2 payload bytes + 2 zero pad bytes
+        dual_ext[1] += 3;
+        let dual_total_bytes = (base_words + 3) * 4;
+        assert!(dual_total_bytes > VALIDATION_SCRATCH_WORDS * 4);
+        let (sigcs, _) = assert_equiv_structure_and_auth(
+            &dual_ext.as_bytes()[..dual_total_bytes],
+            0,
+            &opts_4k(None, None),
+            None,
+            512,
+        )
+        .unwrap();
+        assert_eq!(sigcs, 2);
+
+        // 4. Oversized > 15 KiB IMGC: two SPX+ (> 4 KiB each) + authorized M4P2 (1-of-N fallback!):
+        let mut spx_buf = [0u32; 5500];
+        let (_, mut sb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut spx_buf).unwrap();
+        sb.add_copy(&imgd_item).unwrap();
+        add_spx_sigc(&mut sb, 0xAAAA_0001, KeyDomain::PAYLOAD_PROD);
+        add_spx_sigc(&mut sb, 0xBBBB_0002, KeyDomain::PAYLOAD_PROD);
+        let _ = add_m4p2_sigc(
+            &mut sb,
+            imgd_bytes,
+            &imgd_digest,
+            &pk_x,
+            &pk_y,
+            &seed_b,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        let spx_bytes = sb.finish().into_bytes(&spx_buf).unwrap();
+        assert!(spx_bytes.len() > 15 * 1024);
+
+        // Build KROT with LGIF + KFIP[0]=ML44 + KFIP[1]=M4P2 (matching SIGC #2!) + IDDG:
+        let ml44_fp = MlDsa44PublicMaterial { mldsa: ml44_pk }.fingerprint_sha256();
+        let m4p2_fp = HybridP256MlDsa44PublicMaterial {
+            x: <[u32; 8]>::read_from_bytes(&pk_x).unwrap(),
+            y: <[u32; 8]>::read_from_bytes(&pk_y).unwrap(),
+            mldsa: m4p2_pk2,
+        }
+        .fingerprint_sha256();
+        let mut krot_buf = [0u32; 256];
+        let (krot, mut kb) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_buf).unwrap();
+        krot.version = 2;
+        krot.image_vendor = ImageVendor {
+            name: *b"GOOGLE\0\0",
+        };
+        krot.image_family = ImageFamily {
+            name: *b"FAM1\0\0\0\0",
+        };
+        kb.add_in::<KeyFingerprint, _>(|kfip, fpb| {
+            kfip.key_domain = KeyDomain::PAYLOAD_PROD;
+            fpb.add_in::<MlDsa44Fingerprint, _>(|_, eb| {
+                eb.add::<Sha2_256Digest>()?.data = ml44_fp;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        kb.add_in::<KeyFingerprint, _>(|kfip, fpb| {
+            kfip.key_domain = KeyDomain::PAYLOAD_PROD;
+            fpb.add_in::<HybridP256MlDsa44Fingerprint, _>(|_, eb| {
+                eb.add::<Sha2_256Digest>()?.data = m4p2_fp;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        kb.add_in::<ImgDescriptorDigest, _>(|_, idb| {
+            idb.add::<Sha2_256Digest>()?.data = imgd_digest;
+            Ok(())
+        })
+        .unwrap();
+        kb.add::<LegacyImageFamily>().unwrap().family = 0x1234;
+        let krot_bytes = kb.finish().into_bytes(&krot_buf).unwrap();
+        let krot_item = TlvData::overlay_bytes(krot_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+
+        let (sigcs, info) = assert_equiv_structure_and_auth(
+            spx_bytes,
+            0,
+            &opts_4k(None, None),
+            Some(&krot_item),
+            512,
+        )
+        .unwrap();
+        assert_eq!(sigcs, 3);
+        let info = info.unwrap();
+        assert_eq!(info.sigc_idx, 2); // skipped 2 SPX+ SIGCs, verified M4P2 at index 2!
+        assert_eq!(info.key_index, 1); // KFIP[1] preferred over IDDG!
+        assert_eq!(info.legacy_image_family, Some(0x1234));
+
+        // 5. KFIP + IDDG both matching SIGC #0 => key_index == 0 (KFIP preferred!):
+        let (sigcs_ml44, info_ml44) = assert_equiv_structure_and_auth(
+            ml44_bytes,
+            0,
+            &opts_4k(None, None),
+            Some(&krot_item),
+            512,
+        )
+        .unwrap();
+        assert_eq!(sigcs_ml44, 1);
+        assert_eq!(info_ml44.unwrap().key_index, 0);
+
+        // 6. IDDG-only match (P256 key not in KROT KFIPs) => key_index == u16::MAX:
+        let (_, info_iddg) = assert_equiv_structure_and_auth(
+            p256_bytes,
+            0,
+            &opts_4k(None, None),
+            Some(&krot_item),
+            512,
+        )
+        .unwrap();
+        assert_eq!(info_iddg.unwrap().key_index, u16::MAX);
+
+        // 7. IMGD > 2 KiB (two embedded ML44 public keys): accepted by host options, rejected by earlgrey():
+        let mut large_imgd_buf = [0u32; 1024];
+        let (lg, mut lgb) = TlvBuilder::new::<ImageDescriptor>(&mut large_imgd_buf).unwrap();
+        lg.identifier = *IMG_DESCRIPTOR_MAGIC;
+        lg.descriptor_offset = 0x1_0000;
+        lgb.add_in::<PayloadVersion, _>(|vers, _| {
+            vers.image_vendor = ImageVendor {
+                name: *b"GOOGLE\0\0",
+            };
+            vers.image_family = ImageFamily {
+                name: *b"FAM1\0\0\0\0",
+            };
+            vers.image_domain = ImageDomain::PROD;
+            Ok(())
+        })
+        .unwrap();
+        *lgb.add::<Region>().unwrap() = Region {
+            name: *b"IMGDESC\0",
+            offset: 0x1_0000,
+            size: 0x1_0000,
+            measurement_group: 0,
+            version: 1,
+            flags: RegionFlags::new().with_write_protect(true),
+        };
+        for _ in 0..2 {
+            lgb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = KeyDomain::PAYLOAD_PROD;
+                pb.add::<MlDsa44PublicMaterial>()?.mldsa = [0x42u8; MLDSA44_PUBLIC_KEY_BYTES];
+                Ok(())
+            })
+            .unwrap();
+        }
+        let lg_bytes = lgb.finish().into_bytes(&large_imgd_buf).unwrap();
+        assert!(lg_bytes.len() > MAX_FIRMWARE_IMGD_SIZE_BYTES);
+        let lg_item = TlvData::overlay_bytes(lg_bytes)
+            .unwrap()
+            .iter::<ImageDescriptor>()
+            .next()
+            .unwrap();
+        let lg_digest = compute_imgd_digest(&lg_item);
+        let mut lg_imgc_buf = [0u32; 1280];
+        let (_, mut lgcb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut lg_imgc_buf).unwrap();
+        lgcb.add_copy(&lg_item).unwrap();
+        add_p256_sigc(&mut lgcb, &lg_digest, &pk_x, &pk_y, KeyDomain::PAYLOAD_PROD);
+        let lg_imgc_bytes = lgcb.finish().into_bytes(&lg_imgc_buf).unwrap();
+
+        let peeked_words = peek_streamed_imgd_words(&SliceSource(lg_imgc_bytes), 0).unwrap();
+        assert_eq!(peeked_words * 4, lg_bytes.len());
+        assert_equiv_structure_and_auth(
+            lg_imgc_bytes,
+            0,
+            &ValidationOptions::default(),
+            None,
+            peeked_words,
+        )
+        .unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(
+                lg_imgc_bytes,
+                0,
+                &ValidationOptions::earlgrey(),
+                None,
+                MAX_FIRMWARE_IMGD_WORDS,
+            ),
+            Err(ValidationError::DescriptorTooLarge)
+        );
+    }
+
+    #[test]
+    fn test_differential_adversarial_framing_oversized_sigc_and_mixed_domain_krot() {
+        let mut imgd_buf = [0u32; 256];
+        let imgd_bytes = build_basic_imgd(&mut imgd_buf, 0x2000, 0x8000);
+        let imgd_words = <[u32]>::ref_from_bytes(imgd_bytes).unwrap();
+        let imgd_item = TlvData::overlay_bytes(imgd_bytes)
+            .unwrap()
+            .iter::<ImageDescriptor>()
+            .next()
+            .unwrap();
+        let imgd_digest = compute_imgd_digest(&imgd_item);
+        let opts = opts_4k(None, None);
+        let pk_x = [0x31u8; 32];
+        let pk_y = [0x41u8; 32];
+
+        // 1. Truncated header (< 8B):
+        assert_eq!(
+            assert_equiv_structure_and_auth(&[0u8; 4], 0, &opts, None, 512),
+            Err(ValidationError::MalformedTlvStream)
+        );
+
+        // 2. word_len == 0 on IMGC:
+        let zero_len = [ImageDescriptorContainer::TAG, 0];
+        assert_eq!(
+            assert_equiv_structure_and_auth(zero_len.as_bytes(), 0, &opts, None, 512),
+            Err(ValidationError::MalformedTlvStream)
+        );
+
+        // 3. Trailing unparsed smuggling word inside IMGC:
+        let mut smuggle = [0u32; 512];
+        let (_, mut sb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut smuggle).unwrap();
+        sb.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(&mut sb, &imgd_digest, &pk_x, &pk_y, KeyDomain::PAYLOAD_PROD);
+        let base_len = sb.finish().into_bytes(&smuggle).unwrap().len();
+        let base_w = base_len / 4;
+        smuggle[base_w] = 0xDEAD_BEEF;
+        smuggle[1] += 1;
+        assert_eq!(
+            assert_equiv_structure_and_auth(
+                &smuggle.as_bytes()[..(base_w + 1) * 4],
+                0,
+                &opts,
+                None,
+                512
+            ),
+            Err(ValidationError::MalformedTlvStream)
+        );
+
+        // 4. Duplicate IMGD (contiguous => DuplicateImageDescriptor):
+        let mut dup_imgd = [0u32; 512];
+        let (_, mut db) = TlvBuilder::new::<ImageDescriptorContainer>(&mut dup_imgd).unwrap();
+        db.add_copy(&imgd_item).unwrap();
+        db.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(&mut db, &imgd_digest, &pk_x, &pk_y, KeyDomain::PAYLOAD_PROD);
+        let dup_bytes = db.finish().into_bytes(&dup_imgd).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(dup_bytes, 0, &opts, None, 512),
+            Err(ValidationError::DuplicateImageDescriptor)
+        );
+
+        // 5. SIGC before IMGD (=> OutOfOrderOrInterleavedSubTlv):
+        let mut sigc_first = [0u32; 512];
+        let (_, mut sfb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut sigc_first).unwrap();
+        add_p256_sigc(
+            &mut sfb,
+            &imgd_digest,
+            &pk_x,
+            &pk_y,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        sfb.add_copy(&imgd_item).unwrap();
+        let sf_bytes = sfb.finish().into_bytes(&sigc_first).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(sf_bytes, 0, &opts, None, 512),
+            Err(ValidationError::OutOfOrderOrInterleavedSubTlv)
+        );
+
+        // 6. 0 SIGCs (=> MissingSignatureContainer):
+        let mut no_sigc = [0u32; 256];
+        let (_, mut nsb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut no_sigc).unwrap();
+        nsb.add_copy(&imgd_item).unwrap();
+        let ns_bytes = nsb.finish().into_bytes(&no_sigc).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(ns_bytes, 0, &opts, None, 512),
+            Err(ValidationError::MissingSignatureContainer)
+        );
+
+        // 7a. Oversized SIGC (> 4 KiB) with mismatched SIGN leaf (SPX+ PKEY + H+S2 SIGN):
+        let mut bad_spx = [0u32; 2560];
+        let (_, mut bsb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut bad_spx).unwrap();
+        bsb.add_copy(&imgd_item).unwrap();
+        bsb.add_in::<SignatureContainer, _>(|_, scb| {
+            scb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = KeyDomain::PAYLOAD_PROD;
+                let _ = pb.add::<SlhDsaPublicMaterial>()?;
+                Ok(())
+            })?;
+            scb.add_in::<Signature, _>(|_, sigb| {
+                let _ = sigb.add::<HybridP256SlhDsaSignature>()?;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let bad_spx_bytes = bsb.finish().into_bytes(&bad_spx).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(bad_spx_bytes, 0, &opts, None, 512),
+            Err(ValidationError::MalformedSignatureContainer)
+        );
+
+        // 7b. Oversized SIGC missing PKEY (only SPX+ SIGN):
+        let mut no_pk_spx = [0u32; 2560];
+        let (_, mut npb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut no_pk_spx).unwrap();
+        npb.add_copy(&imgd_item).unwrap();
+        npb.add_in::<SignatureContainer, _>(|_, scb| {
+            scb.add_in::<Signature, _>(|_, sigb| {
+                let _ = sigb.add::<SlhDsaSignature>()?;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let no_pk_bytes = npb.finish().into_bytes(&no_pk_spx).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(no_pk_bytes, 0, &opts, None, 512),
+            Err(ValidationError::MalformedSignatureContainer)
+        );
+
+        // 7c. Oversized SIGC with SIGN before PKEY:
+        let mut order_spx = [0u32; 2560];
+        let (_, mut osb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut order_spx).unwrap();
+        osb.add_copy(&imgd_item).unwrap();
+        osb.add_in::<SignatureContainer, _>(|_, scb| {
+            scb.add_in::<Signature, _>(|_, sigb| {
+                let _ = sigb.add::<SlhDsaSignature>()?;
+                Ok(())
+            })?;
+            scb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = KeyDomain::PAYLOAD_PROD;
+                let _ = pb.add::<SlhDsaPublicMaterial>()?;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let order_spx_bytes = osb.finish().into_bytes(&order_spx).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(order_spx_bytes, 0, &opts, None, 512),
+            Err(ValidationError::MalformedSignatureContainer)
+        );
+
+        // 7d. Oversized SIGC with bad trailing pad byte on unknown child sub-TLV:
+        let mut pad_spx = [0u32; 2560];
+        let (_, mut psb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut pad_spx).unwrap();
+        psb.add_copy(&imgd_item).unwrap();
+        add_spx_sigc(&mut psb, 0x1111_2222, KeyDomain::PAYLOAD_PROD);
+        let pad_base_len = psb.finish().into_bytes(&pad_spx).unwrap().len();
+        let pad_base_w = pad_base_len / 4;
+        // Append 3-word unknown TLV with padding_bytes = 1 and non-zero pad byte 0xFF inside SIGC:
+        let sigc_start_w = 2 + imgd_words.len();
+        pad_spx[pad_base_w] = u32::from_le_bytes(*b"UNKN");
+        pad_spx[pad_base_w + 1] = 0x0100_0001; // word_len = 1, padding_bytes = 1
+        pad_spx[pad_base_w + 2] = 0xFF00_0001; // top byte (pad byte) is 0xFF != 0!
+        pad_spx[sigc_start_w + 1] += 3;
+        pad_spx[1] += 3;
+        assert_eq!(
+            assert_equiv_structure_and_auth(
+                &pad_spx.as_bytes()[..(pad_base_w + 3) * 4],
+                0,
+                &opts,
+                None,
+                512
+            ),
+            Err(ValidationError::NonZeroPaddingBytes)
+        );
+
+        // 8. Mixed-domain multi-SIGC KROT error precedence:
+        // Build IMGC with SIGC #0 = PAYLOAD_DEV (pk_dev) and SIGC #1 = PAYLOAD_PROD (pk_prod):
+        let dev_x = [0xD1u8; 32];
+        let dev_y = [0xD2u8; 32];
+        let mut mixed_buf = [0u32; 512];
+        let (_, mut mxb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut mixed_buf).unwrap();
+        mxb.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(
+            &mut mxb,
+            &imgd_digest,
+            &dev_x,
+            &dev_y,
+            KeyDomain::PAYLOAD_DEV,
+        );
+        add_p256_sigc(
+            &mut mxb,
+            &imgd_digest,
+            &pk_x,
+            &pk_y,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        let mixed_bytes = mxb.finish().into_bytes(&mixed_buf).unwrap();
+
+        let dev_fp = P256PublicMaterial {
+            x: <[u32; 8]>::read_from_bytes(&dev_x).unwrap(),
+            y: <[u32; 8]>::read_from_bytes(&dev_y).unwrap(),
+        }
+        .fingerprint_sha256();
+
+        // 8a. KROT matches the wrong-domain PAYLOAD_DEV key => KeyDomainMismatch!
+        let mut krot_dev_buf = [0u32; 128];
+        let (kd, mut kdb) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_dev_buf).unwrap();
+        kd.version = 2;
+        kd.image_vendor = ImageVendor {
+            name: *b"GOOGLE\0\0",
+        };
+        kd.image_family = ImageFamily {
+            name: *b"FAM1\0\0\0\0",
+        };
+        kdb.add_in::<KeyFingerprint, _>(|kfip, fpb| {
+            kfip.key_domain = KeyDomain::PAYLOAD_DEV;
+            fpb.add_in::<P256Fingerprint, _>(|_, eb| {
+                eb.add::<Sha2_256Digest>()?.data = dev_fp;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let krot_dev_bytes = kdb.finish().into_bytes(&krot_dev_buf).unwrap();
+        let krot_dev = TlvData::overlay_bytes(krot_dev_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(mixed_bytes, 0, &opts, Some(&krot_dev), 512),
+            Err(ValidationError::KeyDomainMismatch)
+        );
+
+        // 8b. KROT matches NEITHER key, and IMGC has an allowed-domain PAYLOAD_PROD key
+        //     => UntrustedOrRevokedKey { key_domain: PAYLOAD_PROD }!
+        let mut krot_other_buf = [0u32; 128];
+        let (ko, mut kob) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_other_buf).unwrap();
+        ko.version = 2;
+        ko.image_vendor = ImageVendor {
+            name: *b"GOOGLE\0\0",
+        };
+        ko.image_family = ImageFamily {
+            name: *b"FAM1\0\0\0\0",
+        };
+        kob.add_in::<KeyFingerprint, _>(|kfip, fpb| {
+            kfip.key_domain = KeyDomain::PAYLOAD_PROD;
+            fpb.add_in::<P256Fingerprint, _>(|_, eb| {
+                eb.add::<Sha2_256Digest>()?.data = [0x99u8; 32];
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let krot_other_bytes = kob.finish().into_bytes(&krot_other_buf).unwrap();
+        let krot_other = TlvData::overlay_bytes(krot_other_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(mixed_bytes, 0, &opts, Some(&krot_other), 512),
+            Err(ValidationError::UntrustedOrRevokedKey {
+                key_domain: KeyDomain::PAYLOAD_PROD
+            })
+        );
+
+        // 8c. Wrong vendor in KROT => VendorOrFamilyMismatch:
+        let mut krot_badv_buf = [0u32; 128];
+        let (kbv, kbvb) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_badv_buf).unwrap();
+        kbv.version = 2;
+        kbv.image_vendor = ImageVendor {
+            name: *b"WRONGV\0\0",
+        };
+        kbv.image_family = ImageFamily {
+            name: *b"FAM1\0\0\0\0",
+        };
+        let krot_badv_bytes = kbvb.finish().into_bytes(&krot_badv_buf).unwrap();
+        let krot_badv = TlvData::overlay_bytes(krot_badv_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(mixed_bytes, 0, &opts, Some(&krot_badv), 512),
+            Err(ValidationError::VendorOrFamilyMismatch)
+        );
+
+        // 9. Single-bit flip in IMGD inside signed IMGC => InvalidEcdsaSignature (self-consistent)
+        //    and InvalidSignature (KROT mode when KFIP matches):
+        let mut flip_buf = [0u32; 512];
+        let (_, mut fb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut flip_buf).unwrap();
+        fb.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(&mut fb, &imgd_digest, &pk_x, &pk_y, KeyDomain::PAYLOAD_PROD);
+        let flip_len = fb.finish().into_bytes(&flip_buf).unwrap().len();
+        // IMGC hdr (2w) + IMGD hdr (2w) + IMGD fixed (5w) + VERS hdr (2w) => security_version at word 11
+        flip_buf[11] ^= 1;
+        assert_eq!(
+            assert_equiv_structure_and_auth(&flip_buf.as_bytes()[..flip_len], 0, &opts, None, 512),
+            Err(ValidationError::InvalidEcdsaSignature)
+        );
+        let prod_fp = P256PublicMaterial {
+            x: <[u32; 8]>::read_from_bytes(&pk_x).unwrap(),
+            y: <[u32; 8]>::read_from_bytes(&pk_y).unwrap(),
+        }
+        .fingerprint_sha256();
+        let mut krot_prod_buf = [0u32; 128];
+        let (kp, mut kpb) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_prod_buf).unwrap();
+        kp.version = 2;
+        kp.image_vendor = ImageVendor {
+            name: *b"GOOGLE\0\0",
+        };
+        kp.image_family = ImageFamily {
+            name: *b"FAM1\0\0\0\0",
+        };
+        kpb.add_in::<KeyFingerprint, _>(|kfip, fpb| {
+            kfip.key_domain = KeyDomain::PAYLOAD_PROD;
+            fpb.add_in::<P256Fingerprint, _>(|_, eb| {
+                eb.add::<Sha2_256Digest>()?.data = prod_fp;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let krot_prod_bytes = kpb.finish().into_bytes(&krot_prod_buf).unwrap();
+        let krot_prod = TlvData::overlay_bytes(krot_prod_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(
+                &flip_buf.as_bytes()[..flip_len],
+                0,
+                &opts,
+                Some(&krot_prod),
+                512,
+            ),
+            Err(ValidationError::InvalidSignature)
+        );
+
+        // 10. Wrong family in KROT => VendorOrFamilyMismatch:
+        let mut krot_badf_buf = [0u32; 128];
+        let (kbf, kbfb) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_badf_buf).unwrap();
+        kbf.version = 2;
+        kbf.image_vendor = ImageVendor {
+            name: *b"GOOGLE\0\0",
+        };
+        kbf.image_family = ImageFamily {
+            name: *b"WRONGF\0\0",
+        };
+        let krot_badf_bytes = kbfb.finish().into_bytes(&krot_badf_buf).unwrap();
+        let krot_badf = TlvData::overlay_bytes(krot_badf_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(mixed_bytes, 0, &opts, Some(&krot_badf), 512),
+            Err(ValidationError::VendorOrFamilyMismatch)
+        );
+
+        // 11. Wrong-domain ONLY (no allowed-domain SIGC, unmatched by KROT) => KeyDomainMismatch:
+        let mut dev_only_buf = [0u32; 512];
+        let (_, mut dob) = TlvBuilder::new::<ImageDescriptorContainer>(&mut dev_only_buf).unwrap();
+        dob.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(
+            &mut dob,
+            &imgd_digest,
+            &dev_x,
+            &dev_y,
+            KeyDomain::PAYLOAD_DEV,
+        );
+        let dev_only_bytes = dob.finish().into_bytes(&dev_only_buf).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(dev_only_bytes, 0, &opts, Some(&krot_other), 512),
+            Err(ValidationError::KeyDomainMismatch)
+        );
+
+        // 12. Child TLV with word_len == 0 inside IMGC => MalformedTlvStream:
+        let mut zero_child = [0u32; 512];
+        let (_, mut zcb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut zero_child).unwrap();
+        zcb.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(
+            &mut zcb,
+            &imgd_digest,
+            &pk_x,
+            &pk_y,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        let zc_w = zcb.finish().into_bytes(&zero_child).unwrap().len() / 4;
+        zero_child[zc_w] = u32::from_le_bytes(*b"ZERO");
+        zero_child[zc_w + 1] = 0; // word_len == 0
+        zero_child[1] += 2;
+        assert_eq!(
+            assert_equiv_structure_and_auth(
+                &zero_child.as_bytes()[..(zc_w + 2) * 4],
+                0,
+                &opts,
+                None,
+                512,
+            ),
+            Err(ValidationError::MalformedTlvStream)
+        );
+
+        // 13. Non-contiguous duplicate IMGD (IMGD, SIGC, IMGD => OutOfOrderOrInterleavedSubTlv):
+        let mut inter_imgd = [0u32; 512];
+        let (_, mut iib) = TlvBuilder::new::<ImageDescriptorContainer>(&mut inter_imgd).unwrap();
+        iib.add_copy(&imgd_item).unwrap();
+        add_p256_sigc(
+            &mut iib,
+            &imgd_digest,
+            &pk_x,
+            &pk_y,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        iib.add_copy(&imgd_item).unwrap();
+        let inter_bytes = iib.finish().into_bytes(&inter_imgd).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(inter_bytes, 0, &opts, None, 512),
+            Err(ValidationError::OutOfOrderOrInterleavedSubTlv)
+        );
+
+        // 14. TooManySignatures when caller out_spans slice is smaller than SIGC count:
+        let mut one_span = [SigcSpan::default(); 1];
+        let mut imgd_out = [0u32; 512];
+        let mut work_out = [0u32; SIGC_WORK_WORDS];
+        assert_eq!(
+            stream_and_validate_imgc(
+                &SliceSource(mixed_bytes),
+                0,
+                &OptsValidator(opts),
+                &mut imgd_out,
+                &mut work_out,
+                &mut one_span,
+            )
+            .err(),
+            Some(ValidationError::TooManySignatures)
+        );
+
+        // 15. DescriptorSource FlashReadError propagation:
+        struct FaultySource;
+        impl DescriptorSource for FaultySource {
+            fn total_len(&self) -> usize {
+                4096
+            }
+            fn read_at(&self, _offset: usize, _out: &mut [u8]) -> Result<(), ValidationError> {
+                Err(ValidationError::FlashReadError)
+            }
+        }
+        assert_eq!(
+            stream_and_validate_imgc(
+                &FaultySource,
+                0,
+                &OptsValidator(opts),
+                &mut imgd_out,
+                &mut work_out,
+                &mut one_span,
+            )
+            .err(),
+            Some(ValidationError::FlashReadError)
+        );
+
+        // 16. Oversized SPX+ only authorized via IDDG (unverifiable in work_buf & unsupported
+        //     by ImgDescCrypto) => InvalidSignature in BOTH oracle and streaming!
+        let mut spx_only_buf = [0u32; 2560];
+        let (_, mut sob) = TlvBuilder::new::<ImageDescriptorContainer>(&mut spx_only_buf).unwrap();
+        sob.add_copy(&imgd_item).unwrap();
+        add_spx_sigc(&mut sob, 0xCAFE_BABE, KeyDomain::PAYLOAD_PROD);
+        let spx_only_bytes = sob.finish().into_bytes(&spx_only_buf).unwrap();
+        let mut krot_iddg_buf = [0u32; 128];
+        let (ki, mut kib) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_iddg_buf).unwrap();
+        ki.version = 2;
+        ki.image_vendor = ImageVendor {
+            name: *b"GOOGLE\0\0",
+        };
+        ki.image_family = ImageFamily {
+            name: *b"FAM1\0\0\0\0",
+        };
+        kib.add_in::<ImgDescriptorDigest, _>(|_, idb| {
+            idb.add::<Sha2_256Digest>()?.data = imgd_digest;
+            Ok(())
+        })
+        .unwrap();
+        let krot_iddg_bytes = kib.finish().into_bytes(&krot_iddg_buf).unwrap();
+        let krot_iddg = TlvData::overlay_bytes(krot_iddg_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(spx_only_bytes, 0, &opts, Some(&krot_iddg), 512),
+            Err(ValidationError::InvalidSignature)
+        );
+
+        // 17. Differential parity in self-consistent mode on oversized > 4 KiB SPX+ SIGC:
+        // 17a. Matching KeyDomain => UnsupportedCryptoAlgorithm in BOTH oracle and streaming:
+        assert_eq!(
+            assert_equiv_structure_and_auth(spx_only_bytes, 0, &opts, None, 512),
+            Err(ValidationError::UnsupportedCryptoAlgorithm)
+        );
+
+        // 17b. Mismatched KeyDomain (PAYLOAD_DEV on PROD image) => UntrustedOrRevokedKey { PAYLOAD_DEV }
+        //      in BOTH oracle and streaming (even with 4 KiB work_buf):
+        let mut spx_dev_buf = [0u32; 2560];
+        let (_, mut sdb) = TlvBuilder::new::<ImageDescriptorContainer>(&mut spx_dev_buf).unwrap();
+        sdb.add_copy(&imgd_item).unwrap();
+        add_spx_sigc(&mut sdb, 0xDEAD_C0DE, KeyDomain::PAYLOAD_DEV);
+        let spx_dev_bytes = sdb.finish().into_bytes(&spx_dev_buf).unwrap();
+        assert_eq!(
+            assert_equiv_structure_and_auth(spx_dev_bytes, 0, &opts, None, 512),
+            Err(ValidationError::UntrustedOrRevokedKey {
+                key_domain: KeyDomain::PAYLOAD_DEV,
+            })
+        );
+    }
+}
