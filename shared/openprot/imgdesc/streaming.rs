@@ -20,15 +20,23 @@
 //! both constrained target firmware and host tooling execute the exact same parser and
 //! authorization state machine.
 
+use crate::DescriptorVerifier;
 use crate::MAX_FIRMWARE_IMGD_SIZE_BYTES;
+use crate::MeasurementScope;
+use crate::RegionHasher;
 use crate::StructureValidator;
 use crate::ValidationError;
+use crate::compute_imgd_digest;
+use crate::constant_time_eq;
+use crate::key_domain_matches_image_domain;
 use crate::validator::check_header_no_padding;
 use crate::validator::parse_and_validate_sigc;
 use crate::validator::parse_single_root;
 use crate::validator::validate_pkey_item;
+use crate::verify_all_measurements;
 use crypto_tlv::HybridP256MlDsa44Signature;
 use crypto_tlv::HybridP256SlhDsaSignature;
+use crypto_tlv::KeyDomain;
 use crypto_tlv::MlDsa44Signature;
 use crypto_tlv::P256Signature;
 use crypto_tlv::PublicKey;
@@ -36,9 +44,16 @@ use crypto_tlv::PublicKeyExt;
 use crypto_tlv::PublicKeyKeyMaterial;
 use crypto_tlv::Signature;
 use crypto_tlv::SignatureContainer;
+use crypto_tlv::SignatureContainerExt;
 use crypto_tlv::SlhDsaSignature;
 use imgdesc_tlv::ImageDescriptor;
 use imgdesc_tlv::ImageDescriptorContainer;
+use imgdesc_tlv::ImageDescriptorExt;
+use key_rotation_tlv::Descriptor as KeyRotationRecord;
+use key_rotation_tlv::DescriptorExt as KeyRotationRecordExt;
+use key_rotation_tlv::ImgDescriptorDigestExt;
+use openprot_fingerprints::verify_public_key_matches_fingerprint;
+use openprot_sha256_sw::sha256;
 use openprot_tlv::TlvAny;
 use openprot_tlv::TlvData;
 use openprot_tlv::TlvHeader;
@@ -122,6 +137,31 @@ pub struct SigcSpan {
     pub sigc_words: u16,
     pub pkey_offset: u32,
     pub pkey_words: u16,
+}
+
+/// Compact authorization record linking a `SIGC` index to its matched `KROT` `KFIP` index
+/// (or `u16::MAX` when authorized solely via `KROT.IDDG`) and the `SHA-256` digest of its
+/// validated `PKEY` TLV container bytes to prevent external-bus TOCTOU substitution.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AuthorizedSigc {
+    pub sigc_idx: u8,
+    pub key_index: u16,
+    pub pkey_sha256: [u8; 32],
+}
+
+/// Result metadata produced by streaming `SIGC` and `KROT` verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedSigcInfo {
+    /// Zero-based index of the verified `SIGC` within the container.
+    pub sigc_idx: usize,
+    /// Zero-based `KROT` `KFIP` index, or `u16::MAX` for `IDDG`-only or self-consistent mode.
+    pub key_index: u16,
+    /// `SHA-256(IMGD)` digest over the complete `IMGD` TLV container bytes.
+    pub imgd_digest: [u8; 32],
+    /// `SHA-256(PKEY)` digest over the complete verified `PKEY` TLV container bytes.
+    pub pkey_sha256: [u8; 32],
+    /// Optional `KROT` `LegacyImageFamily` (`LGIF`) value when present.
+    pub legacy_image_family: Option<u32>,
 }
 
 fn read_header_at<S: DescriptorSource + ?Sized>(
@@ -634,6 +674,274 @@ pub fn read_pkey_from_span<'b, S: DescriptorSource + ?Sized>(
     Ok(pkey)
 }
 
+/// Authorizes streamed `sigc_spans` against `krot` (`image_vendor`, `image_family`, `KFIP`,
+/// `IDDG`, and `KeyDomain` vs `ImageDomain`), writing authorized candidates (each bound to
+/// `SHA-256(PKEY)`) into `out_authorized` and returning
+/// `(authorized_count, imgd_digest, legacy_image_family)`.
+///
+/// When both a `KFIP` entry and an `IDDG` allowlist digest match the same `SIGC`, the
+/// `KFIP` key index (`0..N`) is preferred over the `IDDG` sentinel (`u16::MAX`).
+#[inline(never)]
+pub fn match_krot_spans<S: DescriptorSource + ?Sized>(
+    source: &S,
+    krot: &TlvItem<'_, KeyRotationRecord>,
+    imgd: &TlvItem<'_, ImageDescriptor>,
+    sigc_spans: &[SigcSpan],
+    pkey_buf: &mut [u32; MAX_PKEY_WORDS],
+    out_authorized: &mut [AuthorizedSigc],
+) -> Result<(usize, [u8; 32], Option<u32>), ValidationError> {
+    let vers = imgd.version().ok_or(ValidationError::MissingVersion)?;
+    if !constant_time_eq(&krot.data.image_vendor.name, &vers.data.image_vendor.name)
+        || !constant_time_eq(&krot.data.image_family.name, &vers.data.image_family.name)
+    {
+        return Err(ValidationError::VendorOrFamilyMismatch);
+    }
+
+    let legacy_image_family = krot.legacy_image_family().map(|lgif| lgif.data.family);
+    let imgd_digest = compute_imgd_digest(imgd);
+    let iddg_matched = krot.img_descriptor_digest().any(|iddg| {
+        iddg.sha2_256()
+            .is_some_and(|sh22| constant_time_eq(sh22.data.data.as_bytes(), &imgd_digest))
+    });
+
+    let mut authorized_count = 0usize;
+    let mut saw_allowed_domain = false;
+    let mut saw_krot_matched_disallowed_domain = false;
+    let mut saw_any_disallowed_domain = false;
+    let mut last_untrusted_domain = KeyDomain::UNSPECIFIED;
+
+    for (sigc_idx, span) in sigc_spans.iter().enumerate() {
+        let sigc_idx_u8 = u8::try_from(sigc_idx).map_err(|_| ValidationError::TooManySignatures)?;
+        let pkey = read_pkey_from_span(source, span, pkey_buf)?;
+        let domain_ok =
+            key_domain_matches_image_domain(pkey.data.key_domain, vers.data.image_domain);
+        if domain_ok {
+            saw_allowed_domain = true;
+            last_untrusted_domain = pkey.data.key_domain;
+        } else {
+            saw_any_disallowed_domain = true;
+        }
+
+        let matched_kfip = krot.fingerprint().enumerate().find_map(|(kfip_idx, kfip)| {
+            if verify_public_key_matches_fingerprint(&pkey, &kfip) {
+                u16::try_from(kfip_idx).ok()
+            } else {
+                None
+            }
+        });
+
+        if domain_ok && (matched_kfip.is_some() || iddg_matched) {
+            let pkey_sha256 = sha256(pkey.container.as_bytes());
+            let slot = out_authorized
+                .get_mut(authorized_count)
+                .ok_or(ValidationError::TooManySignatures)?;
+            *slot = AuthorizedSigc {
+                sigc_idx: sigc_idx_u8,
+                key_index: matched_kfip.unwrap_or(u16::MAX),
+                pkey_sha256,
+            };
+            authorized_count = authorized_count
+                .checked_add(1)
+                .ok_or(ValidationError::TooManySignatures)?;
+        } else if !domain_ok && (matched_kfip.is_some() || iddg_matched) {
+            saw_krot_matched_disallowed_domain = true;
+        }
+    }
+
+    if authorized_count == 0 {
+        if saw_krot_matched_disallowed_domain || (saw_any_disallowed_domain && !saw_allowed_domain)
+        {
+            return Err(ValidationError::KeyDomainMismatch);
+        }
+        return Err(ValidationError::UntrustedOrRevokedKey {
+            key_domain: last_untrusted_domain,
+        });
+    }
+
+    Ok((authorized_count, imgd_digest, legacy_image_family))
+}
+
+/// Streams each `KROT`-authorized `SIGC` from `source` into `work_buf`, verifies that the
+/// re-read `PKEY` matches `auth.pkey_sha256` in constant time (defending against external-bus
+/// TOCTOU substitution), and invokes `verifier.verify_signature_container`, returning the
+/// first valid `(sigc_idx, key_index, pkey_sha256)`.
+///
+/// Fails closed immediately with [`ValidationError::FlashReadError`] if a re-read `PKEY`
+/// digest mismatches `auth.pkey_sha256`, propagates [`ValidationError::CryptoBackendError`]
+/// immediately, skips any authorized `SIGC` larger than `work_buf`, and returns
+/// [`ValidationError::InvalidSignature`] if no authorized candidate verifies.
+#[inline(never)]
+pub fn verify_authorized_sigcs_streaming<S, V>(
+    source: &S,
+    verifier: &V,
+    imgd: &TlvItem<'_, ImageDescriptor>,
+    sigc_spans: &[SigcSpan],
+    authorized: &[AuthorizedSigc],
+    work_buf: &mut [u32],
+) -> Result<(usize, u16, [u8; 32]), ValidationError>
+where
+    S: DescriptorSource + ?Sized,
+    V: DescriptorVerifier + ?Sized,
+{
+    for auth in authorized {
+        let sigc_idx = usize::from(auth.sigc_idx);
+        let span = sigc_spans
+            .get(sigc_idx)
+            .ok_or(ValidationError::MalformedSignatureContainer)?;
+        let sigc_words_len = usize::from(span.sigc_words);
+        let Some(sigc_slice) = work_buf.get_mut(..sigc_words_len) else {
+            continue;
+        };
+        let sigc_offset = usize::try_from(span.sigc_offset)
+            .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+        source.read_at(sigc_offset, sigc_slice.as_mut_bytes())?;
+        let sigc = parse_and_validate_sigc(sigc_slice.as_bytes())?;
+        let pkey = sigc
+            .public_key()
+            .ok_or(ValidationError::MalformedSignatureContainer)?;
+        let reread_pkey_sha256 = sha256(pkey.container.as_bytes());
+        if !constant_time_eq(&reread_pkey_sha256, &auth.pkey_sha256) {
+            return Err(ValidationError::FlashReadError);
+        }
+        match verifier.verify_signature_container(imgd, &sigc) {
+            Ok(()) => return Ok((sigc_idx, auth.key_index, auth.pkey_sha256)),
+            Err(e @ ValidationError::CryptoBackendError(_)) => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Err(ValidationError::InvalidSignature)
+}
+
+/// Authorizes `sigc_spans` against `krot` using caller-supplied `out_authorized` storage
+/// and cryptographically verifies the first valid candidate streamed from `source` through
+/// `work_buf`.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_krr_authorized_spans_streaming<S, V>(
+    source: &S,
+    verifier: &V,
+    krot: &TlvItem<'_, KeyRotationRecord>,
+    imgd: &TlvItem<'_, ImageDescriptor>,
+    sigc_spans: &[SigcSpan],
+    work_buf: &mut [u32],
+    out_authorized: &mut [AuthorizedSigc],
+) -> Result<VerifiedSigcInfo, ValidationError>
+where
+    S: DescriptorSource + ?Sized,
+    V: DescriptorVerifier + ?Sized,
+{
+    let (authorized_count, imgd_digest, legacy_image_family) = {
+        let (pkey_buf, _) = work_buf
+            .split_first_chunk_mut::<MAX_PKEY_WORDS>()
+            .ok_or(ValidationError::MalformedTlvStream)?;
+        match_krot_spans(source, krot, imgd, sigc_spans, pkey_buf, out_authorized)?
+    };
+    let auth_slice = out_authorized
+        .get(..authorized_count)
+        .ok_or(ValidationError::TooManySignatures)?;
+    let (sigc_idx, key_index, pkey_sha256) = verify_authorized_sigcs_streaming(
+        source, verifier, imgd, sigc_spans, auth_slice, work_buf,
+    )?;
+    Ok(VerifiedSigcInfo {
+        sigc_idx,
+        key_index,
+        imgd_digest,
+        pkey_sha256,
+        legacy_image_family,
+    })
+}
+
+/// Streams and verifies every `SIGC` in `sigc_spans` via `verifier.verify_signature_container`.
+///
+/// Requires at least one `SIGC` (returns [`ValidationError::NoValidSignatureFound`] if
+/// `sigc_spans` is empty). For oversized `SIGC` entries larger than `work_buf`, validates
+/// `PKEY.key_domain` against `VERS.image_domain` before returning
+/// [`ValidationError::UnsupportedCryptoAlgorithm`].
+pub fn verify_self_consistent_sigcs_streaming<S, V>(
+    source: &S,
+    verifier: &V,
+    imgd: &TlvItem<'_, ImageDescriptor>,
+    sigc_spans: &[SigcSpan],
+    work_buf: &mut [u32],
+) -> Result<VerifiedSigcInfo, ValidationError>
+where
+    S: DescriptorSource + ?Sized,
+    V: DescriptorVerifier + ?Sized,
+{
+    if sigc_spans.is_empty() {
+        return Err(ValidationError::NoValidSignatureFound);
+    }
+    let vers = imgd.version().ok_or(ValidationError::MissingVersion)?;
+    let mut first_pkey_sha256 = [0u8; 32];
+    for (idx, span) in sigc_spans.iter().enumerate() {
+        let sigc_words_len = usize::from(span.sigc_words);
+        let Some(sigc_slice) = work_buf.get_mut(..sigc_words_len) else {
+            if let Some((pkey_buf, _)) = work_buf.split_first_chunk_mut::<MAX_PKEY_WORDS>() {
+                let pkey = read_pkey_from_span(source, span, pkey_buf)?;
+                if !key_domain_matches_image_domain(pkey.data.key_domain, vers.data.image_domain) {
+                    return Err(ValidationError::UntrustedOrRevokedKey {
+                        key_domain: pkey.data.key_domain,
+                    });
+                }
+            }
+            return Err(ValidationError::UnsupportedCryptoAlgorithm);
+        };
+        let sigc_offset = usize::try_from(span.sigc_offset)
+            .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+        source.read_at(sigc_offset, sigc_slice.as_mut_bytes())?;
+        let sigc = parse_and_validate_sigc(sigc_slice.as_bytes())?;
+        verifier.verify_signature_container(imgd, &sigc)?;
+        if idx == 0 {
+            let pkey = sigc
+                .public_key()
+                .ok_or(ValidationError::MalformedSignatureContainer)?;
+            first_pkey_sha256 = sha256(pkey.container.as_bytes());
+        }
+    }
+    Ok(VerifiedSigcInfo {
+        sigc_idx: 0,
+        key_index: u16::MAX,
+        imgd_digest: compute_imgd_digest(imgd),
+        pkey_sha256: first_pkey_sha256,
+        legacy_image_family: None,
+    })
+}
+
+/// Top-level end-to-end streaming verification orchestrator for an `ImageDescriptorContainer`
+/// (`IMGC`) at `offset` in `source`.
+///
+/// Executes:
+/// 1. Structural and semantic streaming validation (`StructureValidator::stream_and_validate_container`)
+/// 2. Cryptographic and optional `KROT` policy verification (`DescriptorVerifier::verify_streamed_signatures`)
+/// 3. Optional flash region measurement verification (`verify_all_measurements`)
+#[allow(clippy::too_many_arguments)]
+pub fn verify_descriptor_streaming<'a, S, V, D, H>(
+    source: &S,
+    offset: usize,
+    validator: &V,
+    verifier: &D,
+    hasher: Option<(&H, MeasurementScope)>,
+    imgd_buf: &'a mut [u32],
+    work_buf: &mut [u32],
+    out_spans: &mut [SigcSpan],
+) -> Result<(TlvItem<'a, ImageDescriptor>, usize, VerifiedSigcInfo), ValidationError>
+where
+    S: DescriptorSource + ?Sized,
+    V: StructureValidator + ?Sized,
+    D: DescriptorVerifier + ?Sized,
+    H: RegionHasher + ?Sized,
+{
+    let (imgd, sigc_count) =
+        validator.stream_and_validate_container(source, offset, imgd_buf, work_buf, out_spans)?;
+    let spans = out_spans
+        .get(..sigc_count)
+        .ok_or(ValidationError::TooManySignatures)?;
+    let verified = verifier.verify_streamed_signatures(source, &imgd, spans, work_buf)?;
+    if let Some((region_hasher, scope)) = hasher {
+        verify_all_measurements(&imgd, region_hasher, scope)?;
+    }
+    Ok((imgd, sigc_count, verified))
+}
+
 #[cfg(test)]
 mod streaming_scanner_tests {
     use super::*;
@@ -834,5 +1142,321 @@ mod streaming_scanner_tests {
             .err(),
             Some(ValidationError::MalformedTlvStream)
         );
+    }
+
+    #[test]
+    fn test_toctou_pkey_substitution_rejected() {
+        use crate::ByteSpan;
+        use crate::HashAlgorithm;
+        use crate::ImgDescCrypto;
+        use crate::verify_imgd_sigc_with_crypto;
+        use core::cell::Cell;
+        use crypto_tlv::P256Fingerprint;
+        use crypto_tlv::Sha2_256Digest;
+        use key_rotation_tlv::KeyFingerprint;
+        use openprot_fingerprints::FingerprintableKey;
+        use openprot_sha256_sw::Sha256;
+
+        struct LocalCrypto;
+        impl ImgDescCrypto for LocalCrypto {
+            fn ecdsa_p256_verify(
+                &self,
+                pub_key_x: &[u8; 32],
+                pub_key_y: &[u8; 32],
+                message: &[u8],
+                sig_r: &[u8; 32],
+                sig_s: &[u8; 32],
+            ) -> Result<bool, ValidationError> {
+                let hash = sha256(message);
+                let mut h1 = Sha256::new();
+                h1.update(pub_key_x);
+                h1.update(&hash);
+                let mut h2 = Sha256::new();
+                h2.update(pub_key_y);
+                h2.update(&hash);
+                Ok(constant_time_eq(sig_r, &h1.finalize())
+                    && constant_time_eq(sig_s, &h2.finalize()))
+            }
+
+            fn mldsa44_verify(
+                &self,
+                _pub_key: &[u8; 1312],
+                _signature: &[u8; 2420],
+                _message: &[u8],
+            ) -> Result<bool, ValidationError> {
+                Ok(false)
+            }
+        }
+
+        struct LocalKrrVerifier<'a>(&'a TlvItem<'a, KeyRotationRecord>);
+        impl DescriptorVerifier for LocalKrrVerifier<'_> {
+            fn verify_signature_container(
+                &self,
+                imgd: &TlvItem<'_, ImageDescriptor>,
+                sigc: &TlvItem<'_, SignatureContainer>,
+            ) -> Result<(), ValidationError> {
+                verify_imgd_sigc_with_crypto(&LocalCrypto, imgd, sigc)
+            }
+
+            fn verify_streamed_signatures<S: DescriptorSource + ?Sized>(
+                &self,
+                source: &S,
+                imgd: &TlvItem<'_, ImageDescriptor>,
+                sigc_spans: &[SigcSpan],
+                work_buf: &mut [u32],
+            ) -> Result<VerifiedSigcInfo, ValidationError> {
+                let mut auth = [AuthorizedSigc::default(); MAX_STREAMED_SIGCS];
+                verify_krr_authorized_spans_streaming(
+                    source, self, self.0, imgd, sigc_spans, work_buf, &mut auth,
+                )
+            }
+        }
+
+        struct UnusedHasher;
+        impl RegionHasher for UnusedHasher {
+            fn verify_measurement_group<I>(
+                &self,
+                _group: u32,
+                _alg: HashAlgorithm,
+                _expected_digest: &[u8],
+                _spans: I,
+            ) -> Result<(), ValidationError>
+            where
+                I: Iterator<Item = ByteSpan>,
+            {
+                Ok(())
+            }
+        }
+
+        let build_p256_imgc = |buf: &mut [u32],
+                               imgd_item: &TlvItem<'_, ImageDescriptor>,
+                               imgd_digest: &[u8; 32],
+                               x: &[u8; 32],
+                               y: &[u8; 32]|
+         -> usize {
+            let mut h1 = Sha256::new();
+            h1.update(x);
+            h1.update(imgd_digest);
+            let r = h1.finalize();
+            let mut h2 = Sha256::new();
+            h2.update(y);
+            h2.update(imgd_digest);
+            let s = h2.finalize();
+
+            let (_, mut b) = TlvBuilder::new::<ImageDescriptorContainer>(buf).unwrap();
+            b.add_copy(imgd_item).unwrap();
+            b.add_in::<SignatureContainer, _>(|_, sb| {
+                sb.add_in::<PublicKey, _>(|pkey, pb| {
+                    pkey.key_domain = KeyDomain::PAYLOAD_PROD;
+                    let k = pb.add::<P256PublicMaterial>()?;
+                    k.x.as_mut_bytes().copy_from_slice(x);
+                    k.y.as_mut_bytes().copy_from_slice(y);
+                    Ok(())
+                })?;
+                sb.add_in::<Signature, _>(|_, sigb| {
+                    let sig = sigb.add::<P256Signature>()?;
+                    sig.r.as_mut_bytes().copy_from_slice(&r);
+                    sig.s.as_mut_bytes().copy_from_slice(&s);
+                    Ok(())
+                })?;
+                Ok(())
+            })
+            .unwrap();
+            b.finish().into_bytes(buf).unwrap().len()
+        };
+
+        let mut imgd_buf = [0u32; 128];
+        let imgd_bytes = build_minimal_imgd(&mut imgd_buf, 0x2000);
+        let imgd_item = TlvData::overlay_bytes(imgd_bytes)
+            .unwrap()
+            .iter::<ImageDescriptor>()
+            .next()
+            .unwrap();
+        let imgd_digest = compute_imgd_digest(&imgd_item);
+        let opts = ValidationOptions {
+            expected_descriptor_offset: None,
+            flash_size: None,
+            max_imgd_bytes: None,
+            descriptor_alignment: 0x1000,
+            region_alignment: 0x1000,
+            write_protect_alignment: 0x1000,
+            require_ascii_names: true,
+        };
+
+        let honest_x = [0x11u8; 32];
+        let honest_y = [0x22u8; 32];
+        let atk_x = [0xEEu8; 32];
+        let atk_y = [0xFFu8; 32];
+
+        let mut honest_buf = [0u32; 512];
+        let honest_len = build_p256_imgc(
+            &mut honest_buf,
+            &imgd_item,
+            &imgd_digest,
+            &honest_x,
+            &honest_y,
+        );
+        let honest_bytes = &honest_buf.as_bytes()[..honest_len];
+
+        let mut attacker_buf = [0u32; 512];
+        let attacker_len =
+            build_p256_imgc(&mut attacker_buf, &imgd_item, &imgd_digest, &atk_x, &atk_y);
+        let attacker_bytes = &attacker_buf.as_bytes()[..attacker_len];
+        assert_eq!(honest_bytes.len(), attacker_bytes.len());
+
+        // KROT authorizes ONLY honest_x / honest_y:
+        let honest_fp = P256PublicMaterial {
+            x: <[u32; 8]>::read_from_bytes(&honest_x).unwrap(),
+            y: <[u32; 8]>::read_from_bytes(&honest_y).unwrap(),
+        }
+        .fingerprint_sha256();
+        let mut krot_buf = [0u32; 128];
+        let (krot, mut kb) = TlvBuilder::new::<KeyRotationRecord>(&mut krot_buf).unwrap();
+        krot.version = 2;
+        krot.image_vendor = ImageVendor {
+            name: *b"GOOGLE\0\0",
+        };
+        krot.image_family = ImageFamily {
+            name: *b"FAM1\0\0\0\0",
+        };
+        kb.add_in::<KeyFingerprint, _>(|kfip, fpb| {
+            kfip.key_domain = KeyDomain::PAYLOAD_PROD;
+            fpb.add_in::<P256Fingerprint, _>(|_, eb| {
+                eb.add::<Sha2_256Digest>()?.data = honest_fp;
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let krot_bytes = kb.finish().into_bytes(&krot_buf).unwrap();
+        let krot_item = TlvData::overlay_bytes(krot_bytes)
+            .unwrap()
+            .iter::<KeyRotationRecord>()
+            .next()
+            .unwrap();
+
+        // Honest non-mutating source succeeds and reports exact PKEY SHA-256:
+        let mut s_imgd_buf = [0u32; MAX_FIRMWARE_IMGD_WORDS];
+        let mut s_work_buf = [0u32; SIGC_WORK_WORDS];
+        let mut s_spans = [SigcSpan::default(); MAX_STREAMED_SIGCS];
+        let honest_source = SliceSource(honest_bytes);
+        let (honest_imgd, honest_sigcs) = stream_and_validate_imgc(
+            &honest_source,
+            0,
+            &OptsValidator(opts),
+            &mut s_imgd_buf,
+            &mut s_work_buf,
+            &mut s_spans,
+        )
+        .unwrap();
+        let span0 = s_spans[0];
+        let mut pk_work = [0u32; MAX_PKEY_WORDS];
+        let expected_pkey_sha256 = sha256(
+            read_pkey_from_span(&honest_source, &span0, &mut pk_work)
+                .unwrap()
+                .container
+                .as_bytes(),
+        );
+        let mut auth_buf = [AuthorizedSigc::default(); MAX_STREAMED_SIGCS];
+        let honest_info = verify_krr_authorized_spans_streaming(
+            &honest_source,
+            &LocalKrrVerifier(&krot_item),
+            &krot_item,
+            &honest_imgd,
+            &s_spans[..honest_sigcs],
+            &mut s_work_buf,
+            &mut auth_buf,
+        )
+        .unwrap();
+        assert_eq!(honest_info.pkey_sha256, expected_pkey_sha256);
+
+        // Mutating TOCTOU source: serves honest_bytes until Pass 2 PKEY read, then switches to
+        // attacker_bytes on the Pass 3 SIGC read:
+        struct MutatingToctouSource<'a> {
+            honest: &'a [u8],
+            attacker: &'a [u8],
+            pkey_offset: usize,
+            pkey_len: usize,
+            sigc_offset: usize,
+            sigc_len: usize,
+            saw_pkey_read: Cell<bool>,
+            swapped_sigc: Cell<bool>,
+        }
+        impl DescriptorSource for MutatingToctouSource<'_> {
+            fn total_len(&self) -> usize {
+                self.honest.len()
+            }
+            fn read_at(&self, offset: usize, out: &mut [u8]) -> Result<(), ValidationError> {
+                if offset == self.pkey_offset && out.len() == self.pkey_len {
+                    self.saw_pkey_read.set(true);
+                    return SliceSource(self.honest).read_at(offset, out);
+                }
+                if self.saw_pkey_read.get()
+                    && offset == self.sigc_offset
+                    && out.len() == self.sigc_len
+                {
+                    self.swapped_sigc.set(true);
+                    return SliceSource(self.attacker).read_at(offset, out);
+                }
+                SliceSource(self.honest).read_at(offset, out)
+            }
+        }
+
+        // 1. Direct verify_krr_authorized_spans_streaming rejects Pass 3 PKEY swap with FlashReadError:
+        let toctou_direct = MutatingToctouSource {
+            honest: honest_bytes,
+            attacker: attacker_bytes,
+            pkey_offset: usize::try_from(span0.pkey_offset).unwrap(),
+            pkey_len: usize::from(span0.pkey_words) * 4,
+            sigc_offset: usize::try_from(span0.sigc_offset).unwrap(),
+            sigc_len: usize::from(span0.sigc_words) * 4,
+            saw_pkey_read: Cell::new(false),
+            swapped_sigc: Cell::new(false),
+        };
+        assert_eq!(
+            verify_krr_authorized_spans_streaming(
+                &toctou_direct,
+                &LocalKrrVerifier(&krot_item),
+                &krot_item,
+                &honest_imgd,
+                &s_spans[..honest_sigcs],
+                &mut s_work_buf,
+                &mut auth_buf,
+            ),
+            Err(ValidationError::FlashReadError)
+        );
+        assert!(toctou_direct.saw_pkey_read.get());
+        assert!(toctou_direct.swapped_sigc.get());
+
+        // 2. Full verify_descriptor_streaming rejects Pass 3 PKEY swap with FlashReadError:
+        let toctou_orch = MutatingToctouSource {
+            honest: honest_bytes,
+            attacker: attacker_bytes,
+            pkey_offset: usize::try_from(span0.pkey_offset).unwrap(),
+            pkey_len: usize::from(span0.pkey_words) * 4,
+            sigc_offset: usize::try_from(span0.sigc_offset).unwrap(),
+            sigc_len: usize::from(span0.sigc_words) * 4,
+            saw_pkey_read: Cell::new(false),
+            swapped_sigc: Cell::new(false),
+        };
+        let mut orch_imgd = [0u32; MAX_FIRMWARE_IMGD_WORDS];
+        let mut orch_work = [0u32; SIGC_WORK_WORDS];
+        let mut orch_spans = [SigcSpan::default(); MAX_STREAMED_SIGCS];
+        assert_eq!(
+            verify_descriptor_streaming(
+                &toctou_orch,
+                0,
+                &OptsValidator(opts),
+                &LocalKrrVerifier(&krot_item),
+                None::<(&UnusedHasher, _)>,
+                &mut orch_imgd,
+                &mut orch_work,
+                &mut orch_spans,
+            )
+            .err(),
+            Some(ValidationError::FlashReadError)
+        );
+        assert!(toctou_orch.saw_pkey_read.get());
+        assert!(toctou_orch.swapped_sigc.get());
     }
 }

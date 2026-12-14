@@ -19,20 +19,27 @@ use crate::IMG_DESCRIPTOR_MAGIC;
 use crate::SUB_IMG_DESCRIPTOR_MAGIC;
 use crate::ValidationError;
 use crate::ValidationOptions;
+use crypto_tlv::HybridP256MlDsa44Fingerprint;
 use crypto_tlv::HybridP256MlDsa44PublicMaterial;
 use crypto_tlv::HybridP256MlDsa44Signature;
+use crypto_tlv::HybridP256SlhDsaFingerprint;
 use crypto_tlv::HybridP256SlhDsaPublicMaterial;
 use crypto_tlv::HybridP256SlhDsaSignature;
 use crypto_tlv::KeyDomain;
+use crypto_tlv::MlDsa44Fingerprint;
 use crypto_tlv::MlDsa44PublicMaterial;
 use crypto_tlv::MlDsa44Signature;
+use crypto_tlv::P256Fingerprint;
 use crypto_tlv::P256PublicMaterial;
 use crypto_tlv::P256Signature;
 use crypto_tlv::PublicKey;
 use crypto_tlv::PublicKeyExt;
 use crypto_tlv::PublicKeyKeyMaterial;
+use crypto_tlv::Rsa2048Fingerprint;
 use crypto_tlv::Rsa2048PublicMaterial;
+use crypto_tlv::Rsa3072Fingerprint;
 use crypto_tlv::Rsa3072PublicMaterial;
+use crypto_tlv::Rsa4096Fingerprint;
 use crypto_tlv::Rsa4096PublicMaterial;
 use crypto_tlv::Sha2_256Digest;
 use crypto_tlv::Sha2_384Digest;
@@ -45,6 +52,7 @@ use crypto_tlv::SignatureContainer;
 use crypto_tlv::SignatureContainerExt;
 use crypto_tlv::SignatureExt;
 use crypto_tlv::SignatureSignature;
+use crypto_tlv::SlhDsaFingerprint;
 use crypto_tlv::SlhDsaPublicMaterial;
 use crypto_tlv::SlhDsaSignature;
 use imgdesc_tlv::ImageDescriptor;
@@ -55,6 +63,13 @@ use imgdesc_tlv::ImageVersionExt;
 use imgdesc_tlv::Measurement;
 use imgdesc_tlv::PayloadVersion;
 use imgdesc_tlv::Region;
+use key_rotation_tlv::Descriptor;
+use key_rotation_tlv::ImgDescriptorDigest;
+use key_rotation_tlv::KRSeal;
+use key_rotation_tlv::KeyFingerprint;
+use key_rotation_tlv::LegacyImageFamily;
+use key_rotation_tlv::SealedDescriptor;
+use key_rotation_tlv::SignedDescriptor;
 use openprot_tlv::TlvAny;
 use openprot_tlv::TlvData;
 use openprot_tlv::TlvHeader;
@@ -445,6 +460,191 @@ pub fn parse_and_validate_sigc(
         .ok_or(ValidationError::MalformedSignatureContainer)?;
     validate_sigc_structure(&sigc)?;
     Ok(sigc)
+}
+
+fn validate_kfip_alg_container<'a, T: TlvObject<Extension = TlvData>>(
+    item: &TlvItem<'a, TlvAny>,
+) -> Result<(), ValidationError> {
+    check_header_no_padding(&item.container.header)?;
+    let alg = item
+        .cast::<T>()
+        .ok_or(ValidationError::MalformedTlvStream)?;
+    let count = for_each_child_exact(alg.extra, |d| {
+        validate_digest_leaf(&d, false)?;
+        Ok(())
+    })?;
+    if count != 1 {
+        return Err(ValidationError::MalformedTlvStream);
+    }
+    Ok(())
+}
+
+/// Validates the TLV framing of a `KeyRotationRecord` (`KROT`).
+pub fn validate_krot_structure(krot: &TlvItem<'_, Descriptor>) -> Result<(), ValidationError> {
+    check_header_no_padding(&krot.container.header)?;
+    for_each_child_exact(krot.extra, |child| {
+        match child.container.header.tag {
+            KeyFingerprint::TAG => {
+                check_header_no_padding(&child.container.header)?;
+                let kfip = child
+                    .cast::<KeyFingerprint>()
+                    .ok_or(ValidationError::MalformedTlvStream)?;
+                let count = for_each_child_exact(kfip.extra, |alg_child| {
+                    match alg_child.container.header.tag {
+                        P256Fingerprint::TAG => {
+                            validate_kfip_alg_container::<P256Fingerprint>(&alg_child)
+                        }
+                        SlhDsaFingerprint::TAG => {
+                            validate_kfip_alg_container::<SlhDsaFingerprint>(&alg_child)
+                        }
+                        MlDsa44Fingerprint::TAG => {
+                            validate_kfip_alg_container::<MlDsa44Fingerprint>(&alg_child)
+                        }
+                        HybridP256SlhDsaFingerprint::TAG => {
+                            validate_kfip_alg_container::<HybridP256SlhDsaFingerprint>(&alg_child)
+                        }
+                        HybridP256MlDsa44Fingerprint::TAG => {
+                            validate_kfip_alg_container::<HybridP256MlDsa44Fingerprint>(&alg_child)
+                        }
+                        Rsa2048Fingerprint::TAG => {
+                            validate_kfip_alg_container::<Rsa2048Fingerprint>(&alg_child)
+                        }
+                        Rsa3072Fingerprint::TAG => {
+                            validate_kfip_alg_container::<Rsa3072Fingerprint>(&alg_child)
+                        }
+                        Rsa4096Fingerprint::TAG => {
+                            validate_kfip_alg_container::<Rsa4096Fingerprint>(&alg_child)
+                        }
+                        _ => check_header_allow_padding(
+                            &alg_child.container.header,
+                            &alg_child.container.payload,
+                            false,
+                        ),
+                    }
+                })?;
+                if count != 1 {
+                    return Err(ValidationError::MalformedTlvStream);
+                }
+            }
+            ImgDescriptorDigest::TAG => {
+                check_header_no_padding(&child.container.header)?;
+                let iddg = child
+                    .cast::<ImgDescriptorDigest>()
+                    .ok_or(ValidationError::MalformedTlvStream)?;
+                let count = for_each_child_exact(iddg.extra, |d| {
+                    validate_digest_leaf(&d, true)?;
+                    Ok(())
+                })?;
+                if count != 1 {
+                    return Err(ValidationError::MalformedTlvStream);
+                }
+            }
+            LegacyImageFamily::TAG => {
+                cast_exact_leaf::<LegacyImageFamily>(&child)?;
+            }
+            _ => {
+                check_header_allow_padding(
+                    &child.container.header,
+                    &child.container.payload,
+                    false,
+                )?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Parses and structurally validates a KRR buffer (`KRSD`, `KRSL`, or bare `KROT`).
+pub fn parse_and_validate_krr_root(bytes: &[u8]) -> Result<TlvItem<'_, TlvAny>, ValidationError> {
+    let root = parse_single_root(bytes)?;
+    match root.container.header.tag {
+        SignedDescriptor::TAG => {
+            let krsd = root
+                .cast::<SignedDescriptor>()
+                .ok_or(ValidationError::MalformedTlvStream)?;
+            let mut has_krot = false;
+            let mut sig_count = 0usize;
+            for_each_child_exact(krsd.extra, |child| {
+                if child.container.header.tag == Descriptor::TAG {
+                    if has_krot || sig_count > 0 {
+                        return Err(ValidationError::MalformedTlvStream);
+                    }
+                    let krot = child
+                        .cast::<Descriptor>()
+                        .ok_or(ValidationError::MalformedTlvStream)?;
+                    validate_krot_structure(&krot)?;
+                    has_krot = true;
+                } else if child.container.header.tag == SignatureContainer::TAG {
+                    let sigc = child
+                        .cast::<SignatureContainer>()
+                        .ok_or(ValidationError::MalformedSignatureContainer)?;
+                    validate_sigc_structure(&sigc)?;
+                    sig_count = sig_count
+                        .checked_add(1)
+                        .ok_or(ValidationError::MalformedTlvStream)?;
+                } else {
+                    check_header_allow_padding(
+                        &child.container.header,
+                        &child.container.payload,
+                        false,
+                    )?;
+                }
+                Ok(())
+            })?;
+            if !has_krot || sig_count == 0 {
+                return Err(ValidationError::MalformedTlvStream);
+            }
+        }
+        SealedDescriptor::TAG => {
+            let krsl = root
+                .cast::<SealedDescriptor>()
+                .ok_or(ValidationError::MalformedTlvStream)?;
+            let mut has_krot = false;
+            for_each_child_exact(krsl.extra, |child| {
+                if child.container.header.tag == Descriptor::TAG {
+                    if has_krot {
+                        return Err(ValidationError::MalformedTlvStream);
+                    }
+                    let krot = child
+                        .cast::<Descriptor>()
+                        .ok_or(ValidationError::MalformedTlvStream)?;
+                    validate_krot_structure(&krot)?;
+                    has_krot = true;
+                } else if child.container.header.tag == KRSeal::TAG {
+                    check_header_no_padding(&child.container.header)?;
+                    let seal = child
+                        .cast::<KRSeal>()
+                        .ok_or(ValidationError::MalformedTlvStream)?;
+                    for_each_child_exact(seal.extra, |sc| {
+                        check_header_allow_padding(
+                            &sc.container.header,
+                            &sc.container.payload,
+                            false,
+                        )
+                    })?;
+                } else {
+                    check_header_allow_padding(
+                        &child.container.header,
+                        &child.container.payload,
+                        false,
+                    )?;
+                }
+                Ok(())
+            })?;
+            if !has_krot {
+                return Err(ValidationError::MalformedTlvStream);
+            }
+        }
+        Descriptor::TAG => {
+            let krot = root
+                .cast::<Descriptor>()
+                .ok_or(ValidationError::MalformedTlvStream)?;
+            validate_krot_structure(&krot)?;
+        }
+        _ => return Err(ValidationError::MalformedTlvStream),
+    }
+    Ok(root)
 }
 
 fn imgd_child_stage(tag: u32) -> Option<u8> {
