@@ -1,0 +1,151 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package openprot.imgdesc;
+
+import "shared/tlv/options.proto";
+import "shared/openprot/proto/crypto.proto";
+import "shared/openprot/proto/identity.proto";
+
+message ImageDescriptorContainer {
+  option (openprot.tlv.tlv_fourcc) = "IMGC";
+
+  // The following fields are TLV extensions to the ImageDescriptorContainer.
+  // We can have exactly one ImageDescriptor.
+  ImageDescriptor descriptor = 1;
+
+  // We can have one or more SignatureContainers.
+  repeated openprot.crypto.SignatureContainer signature = 2;
+}
+
+message ImageDescriptor {
+  option (openprot.tlv.tlv_fourcc) = "IMGD";
+
+  // Inline fixed-size string buffer (16 bytes).
+  // Should always have the value "ImageDescriptor\0" or "SubImgDescriptor"
+  string identifier = 1
+      [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u8; 16]"];
+
+  // Location of the descriptor in the image (bytes).
+  uint32 descriptor_offset = 2 [(openprot.tlv.offset) = 16];
+
+  // The following fields are TLV extensions to the ImageDescriptor.
+  // Everything inside the ImageDescriptor is under signature.
+  PayloadVersion version = 3;
+  repeated Region region = 4;
+  repeated Measurement measurement = 5;
+  repeated openprot.crypto.PublicKey public_key = 6;
+}
+
+// The target deployment environment for the image.
+enum ImageDomain {
+  option (openprot.tlv.raw_type) = "u32";
+  IMAGE_DOMAIN_UNSPECIFIED = 0;
+  IMAGE_DOMAIN_PROD = 0x444f5250;  // "PROD"
+  IMAGE_DOMAIN_DEV = 0x5f564544;   // "DEV_"
+  IMAGE_DOMAIN_TEST = 0x54534554;  // "TEST"
+}
+
+// A timestamp is encoded as two 32-bit integers to preserve alignof(4).
+message Timestamp {
+  uint32 lo = 1 [(openprot.tlv.offset) = 0];
+  uint32 hi = 2 [(openprot.tlv.offset) = 4];
+}
+
+message PayloadVersion {
+  option (openprot.tlv.tlv_fourcc) = "VERS";
+
+  // Monotonically increasing version number.
+  uint32 security_version = 1 [(openprot.tlv.offset) = 0];
+
+  // Image vendor; Assigned by OpenPRoT.
+  openprot.identity.ImageVendor image_vendor = 2 [(openprot.tlv.offset) = 4];
+
+  // Image family; Assigned by vendor.
+  openprot.identity.ImageFamily image_family = 3 [(openprot.tlv.offset) = 12];
+
+  // Image domain: PROD, DEV, TEST, etc.
+  ImageDomain image_domain = 4 [(openprot.tlv.offset) = 20];
+
+  // Image Timestamp
+  Timestamp image_timestamp = 5 [(openprot.tlv.offset) = 24];
+
+  ImageVersion image_version = 6;
+}
+
+message ImageVersion {
+  option (openprot.tlv.tlv_fourcc) = "IVER";
+  bytes version = 1
+      [(openprot.tlv.extra_data) = true, (openprot.tlv.type) = "[u8]"];
+}
+
+message RegionFlags {
+  option (openprot.tlv.bit_packed) = "u32";
+
+  // Region is static; measure it.
+  bool measure = 1 [(openprot.tlv.bit_range) = "0"];
+  // Region is static; measure it later.
+  bool measure_deferred = 2 [(openprot.tlv.bit_range) = "1"];
+  // Region should be write protected.
+  bool write_protect = 3 [(openprot.tlv.bit_range) = "2"];
+  // Region is persistent; should be copied for A/B updates.
+  bool persistent = 4 [(openprot.tlv.bit_range) = "3"];
+  // Region is a mailbox area.
+  bool mailbox = 5 [(openprot.tlv.bit_range) = "4"];
+  // Region is for private use by the RoT.
+  bool rot_private = 6 [(openprot.tlv.bit_range) = "5"];
+  // Region is a subregion with its own descriptor.
+  bool subregion = 7 [(openprot.tlv.bit_range) = "6"];
+  bool _reserved = 8 [(openprot.tlv.bit_range) = "31:7"];
+}
+
+message Region {
+  option (openprot.tlv.tlv_fourcc) = "REGN";
+
+  // Region name (UTF8).
+  string name = 1 [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u8; 8]"];
+
+  // Offset of region (in bytes).
+  uint32 offset = 2 [(openprot.tlv.offset) = 8];
+
+  // Size of region (in bytes).
+  uint32 size = 3 [(openprot.tlv.offset) = 12];
+
+  // The measurement group for this region.
+  uint32 measurement_group = 4 [(openprot.tlv.offset) = 16];
+
+  // Version of this region. Different versions not migrated on A/B updates.
+  uint32 version = 5 [(openprot.tlv.offset) = 20];
+
+  RegionFlags flags = 6 [(openprot.tlv.offset) = 24];
+}
+
+message Measurement {
+  option (openprot.tlv.tlv_fourcc) = "MEAS";
+
+  // An ID to distinguish measurements
+  uint32 measurement_group = 1 [(openprot.tlv.offset) = 0];
+
+  // Digest.
+  oneof digest {
+    openprot.crypto.Sha2_256Digest sha2_256 = 2;
+    openprot.crypto.Sha2_384Digest sha2_384 = 3;
+    openprot.crypto.Sha2_512Digest sha2_512 = 4;
+    openprot.crypto.Sha3_256Digest sha3_256 = 5;
+    openprot.crypto.Sha3_384Digest sha3_384 = 6;
+    openprot.crypto.Sha3_512Digest sha3_512 = 7;
+  }
+}

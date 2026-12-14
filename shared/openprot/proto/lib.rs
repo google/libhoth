@@ -26,6 +26,10 @@ pub mod identity {
     pub use identity_tlv::*;
 }
 
+pub mod imgdesc {
+    pub use imgdesc_tlv::*;
+}
+
 pub mod key_rotation {
     pub use key_rotation_tlv::*;
 }
@@ -40,6 +44,69 @@ mod tests {
     use alloc::vec;
     use key_rotation::*;
     use openprot_tlv::TlvData;
+    use openprot_tlv::TlvQuery;
+
+    #[test]
+    fn test_imgdesc_proto_macro_conv() {
+        use imgdesc::*;
+        let container = protobuf::proto!(imgdesc_rust_proto::ImageDescriptorContainer {
+            descriptor: imgdesc_rust_proto::ImageDescriptor {
+                identifier: "ImageDescriptor".to_string(),
+                descriptor_offset: 0x1000,
+                version: imgdesc_rust_proto::PayloadVersion {
+                    security_version: 42,
+                    image_vendor: identity_rust_proto::ImageVendor {
+                        name: "GOOGLE".to_string(),
+                    },
+                    image_family: identity_rust_proto::ImageFamily {
+                        name: "FAM1".to_string(),
+                    },
+                    image_domain: imgdesc_rust_proto::ImageDomain::Prod,
+                    image_timestamp: imgdesc_rust_proto::Timestamp {
+                        lo: 0xaabbccdd,
+                        hi: 0x11223344,
+                    },
+                },
+                measurement: [imgdesc_rust_proto::Measurement {
+                    measurement_group: 1,
+                    sha2_256: crypto_rust_proto::Sha2_256Digest {
+                        data: vec![
+                            9, 8, 7, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 0,
+                        ]
+                    }
+                }]
+            }
+        });
+
+        let tlv_words = openprot_tlv_proto_conv::message_to_tlv(
+            imgdesc_descriptor::descriptor_set(),
+            &container,
+        )
+        .expect("Failed to convert to TLV");
+
+        let tlv_data = TlvData::overlay(&tlv_words);
+        let container_item = tlv_data.iter::<ImageDescriptorContainer>().next().unwrap();
+
+        let desc_item = container_item.descriptor().unwrap();
+        assert_eq!(desc_item.data.descriptor_offset, 0x1000);
+
+        let desc_ext = desc_item.ext();
+        let pv_item = desc_ext.iter::<PayloadVersion>().next().unwrap();
+        assert_eq!(pv_item.data.security_version, 42);
+        assert_eq!(pv_item.data.image_vendor.name, *b"GOOGLE\0\0");
+        assert_eq!(pv_item.data.image_family.name, *b"FAM1\0\0\0\0");
+        assert_eq!(pv_item.data.image_domain, ImageDomain::PROD);
+
+        let m_item = desc_ext.iter::<Measurement>().next().unwrap();
+        assert_eq!(m_item.data.measurement_group, 1);
+        match m_item.digest().unwrap() {
+            MeasurementDigest::Sha2256(item) => {
+                assert_eq!(item.data.data[0..4], [9, 8, 7, 6]);
+            }
+            _ => panic!("Expected Sha256"),
+        }
+    }
 
     #[test]
     fn test_key_rotation_proto_macro_conv() {
