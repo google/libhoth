@@ -98,3 +98,13 @@ alias(
     name = "serde_json",
     actual = "@crates_libhoth//:serde_json",
 )
+
+alias(
+    name = "ecdsa",
+    actual = "@crates_libhoth//:ecdsa",
+)
+
+alias(
+    name = "p256",
+    actual = "@crates_libhoth//:p256",
+)
