@@ -31,6 +31,8 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//shared/crypto:sha256_sw",
+        "//shared/crypto:shake",
+        "//shared/crypto:shake_sw",
         "//shared/fingerprints",
         "//shared/openprot/proto",
         "//shared/openprot/proto:crypto_rust_proto",
@@ -44,10 +46,13 @@ rust_library(
         "//third_party:anyhow",
         "//third_party:argh",
         "//third_party:base64",
+        "//third_party:ecdsa",
         "//third_party:hex",
+        "//third_party:p256",
         "//third_party:serde",
         "//third_party:serde_json",
         "//third_party:zerocopy",
+        "//third_party/embedpqc",
         "@protobuf//rust:protobuf",
     ],
 )
@@ -64,8 +69,23 @@ rust_binary(
     ],
 )
 
+rust_library(
+    name = "test_signer",
+    testonly = True,
+    srcs = ["test_signer.rs"],
+    crate_name = "tlvtool_test_signer",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//shared/crypto:sha256_sw",
+        "//third_party:p256",
+        "//third_party/embedpqc",
+    ],
+)
+
 rust_test(
     name = "tlvtool_test",
     crate = ":tlvtool_lib",
     edition = "2024",
+    deps = [":test_signer"],
 )
