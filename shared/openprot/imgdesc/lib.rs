@@ -19,8 +19,22 @@
 
 pub mod validator;
 
+use core::hint::black_box;
+use crypto_tlv::KeyDomain;
+use crypto_tlv::PublicKeyExt;
+use crypto_tlv::PublicKeyKeyMaterial;
+use crypto_tlv::SignatureContainer;
+use crypto_tlv::SignatureContainerExt;
+use crypto_tlv::SignatureExt;
+use crypto_tlv::SignatureSignature;
 use imgdesc_tlv::ImageDescriptor;
+use imgdesc_tlv::ImageDescriptorExt;
+use imgdesc_tlv::ImageDomain;
+use imgdesc_tlv::MeasurementDigest;
+use imgdesc_tlv::MeasurementExt;
+use openprot_sha256_sw::sha256;
 use openprot_tlv::TlvItem;
+use zerocopy::IntoBytes;
 
 pub use validator::cast_exact_leaf;
 pub use validator::check_header_allow_padding;
@@ -40,6 +54,19 @@ pub use validator::validate_sign_item;
 pub use validator::validate_vers_item;
 pub use validator::validate_vers_item_with_options;
 
+/// Constant-time byte-slice equality comparison.
+#[inline(never)]
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    black_box(diff) == 0
+}
+
 /// Fixed 16-byte identifier for a primary `ImageDescriptor` (`"ImageDescriptor\0"`).
 pub const IMG_DESCRIPTOR_MAGIC: &[u8; 16] = b"ImageDescriptor\0";
 
@@ -51,8 +78,8 @@ pub const SUB_IMG_DESCRIPTOR_MAGIC: &[u8; 16] = b"SubImgDescriptor";
 /// Enforced today because Earl Grey firmware keeps the full `IMGD` in internal RAM inside the
 /// `6 KiB` firmware validation scratch buffer (split into `512` words for `IMGD` plus `1,024`
 /// words for the `SIGC`/`KROT` work tail) against SPI flash TOCTOU and passes a contiguous
-/// `&[u8]` slice to signature verification; an incremental `SHAKE256` `mu` API can lift this
-/// `2 KiB` ceiling in the future without extra SRAM.
+/// `&[u8]` slice to `ImgDescCrypto`; an incremental `SHAKE256` `mu` API can lift this `2 KiB`
+/// ceiling in the future without extra SRAM.
 ///
 /// Generic `ValidationOptions::default()` leaves `max_imgd_bytes` unconstrained (`None`),
 /// whereas `ValidationOptions::earlgrey()` enforces this `2 KiB` ceiling.
@@ -158,6 +185,17 @@ impl Default for ValidationOptions {
     }
 }
 
+/// Supported hash algorithms for `Measurement` (`MEAS`) digests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashAlgorithm {
+    Sha2_256,
+    Sha2_384,
+    Sha2_512,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+}
+
 /// Structured validation and verification errors for `ImageDescriptor` 2.0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationError {
@@ -215,7 +253,22 @@ pub enum ValidationError {
     },
     InvalidEmbeddedPublicKey,
     MalformedSignatureContainer,
+    UnsupportedCryptoAlgorithm,
+    UntrustedOrRevokedKey {
+        key_domain: KeyDomain,
+    },
+    InvalidEcdsaSignature,
+    InvalidMldsaSignature,
+    CryptoBackendError(u32),
+    RegionHashMismatch {
+        group: u32,
+    },
+    TooManyRegionsInGroup {
+        group: u32,
+        count: usize,
+    },
     DescriptorTooLarge,
+    FlashReadError,
 }
 
 /// Structure-validating trait: checks TLV wire framing, canonical section grouping,
@@ -250,11 +303,382 @@ pub trait StructureValidator {
     }
 }
 
+/// Cryptographic signature verification provider for `ImageDescriptor` 2.0 (`SIGC`).
+///
+/// Both methods receive the raw signed message bytes (`message`, for example
+/// `imgd.container.as_bytes()`). Each platform implementor derives the ECDSA `SHA-256`
+/// digest and FIPS 204 Pure ML-DSA-44 message representative `mu` (or delegates Pure
+/// ML-DSA-44 directly to a hardware/software backend).
+///
+/// # Implementors
+/// - Host tooling (`tlvtool`): computes `SHA-256` and FIPS 204 External-`mu`,
+///   then verifies via software ECDSA P-256 and ML-DSA-44 implementations.
+/// - Target firmware: delegates ECDSA P-256 and ML-DSA-44 verification to the
+///   platform's hardware accelerators or embedded crypto services.
+pub trait ImgDescCrypto {
+    /// Verifies a little-endian ECDSA P-256 signature (`sig_r`, `sig_s`) over `message`
+    /// using little-endian public key coordinates (`pub_key_x`, `pub_key_y`).
+    ///
+    /// Implementors hash `message` with `SHA-256` before ECDSA verification.
+    fn ecdsa_p256_verify(
+        &self,
+        pub_key_x: &[u8; 32],
+        pub_key_y: &[u8; 32],
+        message: &[u8],
+        sig_r: &[u8; 32],
+        sig_s: &[u8; 32],
+    ) -> Result<bool, ValidationError>;
+
+    /// Verifies a FIPS 204 Pure ML-DSA-44 signature (`signature`) over `message`
+    /// using the 1,312-byte public key (`pub_key`).
+    ///
+    /// Implementors derive External-`mu` (or run Pure ML-DSA-44 verification directly)
+    /// over `message`.
+    fn mldsa44_verify(
+        &self,
+        pub_key: &[u8; 1312],
+        signature: &[u8; 2420],
+        message: &[u8],
+    ) -> Result<bool, ValidationError>;
+}
+
+/// Computes the 32-byte `SHA-256(IMGD)` digest over the complete `IMGD` TLV container
+/// (including its 8-byte `TlvHeader`).
+pub fn compute_imgd_digest(imgd: &TlvItem<'_, ImageDescriptor>) -> [u8; 32] {
+    sha256(imgd.container.as_bytes())
+}
+
+/// Verifies a single `SignatureContainer` (`SIGC`) against the signed TLV container bytes
+/// (`signed_bytes`, e.g. `imgd.container.as_bytes()`).
+///
+/// - For `P256`, delegates `signed_bytes` to [`ImgDescCrypto::ecdsa_p256_verify`].
+/// - For `ML44`, delegates `signed_bytes` to [`ImgDescCrypto::mldsa44_verify`].
+/// - For `M4P2` (`HybridP256MlDsa44`), verifies ECDSA P-256 first and only invokes
+///   [`ImgDescCrypto::mldsa44_verify`] if ECDSA succeeds (2-of-2 hybrid policy).
+pub fn verify_sigc_with_crypto<C: ImgDescCrypto + ?Sized>(
+    crypto: &C,
+    signed_bytes: &[u8],
+    sigc: &TlvItem<'_, SignatureContainer>,
+) -> Result<(), ValidationError> {
+    validate_sigc_structure(sigc)?;
+    let pkey = sigc
+        .public_key()
+        .ok_or(ValidationError::MalformedSignatureContainer)?;
+    let sign = sigc
+        .signature()
+        .ok_or(ValidationError::MalformedSignatureContainer)?;
+
+    match (pkey.key_material(), sign.signature()) {
+        (Some(PublicKeyKeyMaterial::P256(pk)), Some(SignatureSignature::P256(sig))) => {
+            let x: &[u8; 32] = pk
+                .data
+                .x
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let y: &[u8; 32] = pk
+                .data
+                .y
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let r: &[u8; 32] = sig
+                .data
+                .r
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let s: &[u8; 32] = sig
+                .data
+                .s
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let ok = crypto.ecdsa_p256_verify(x, y, signed_bytes, r, s)?;
+            if !ok {
+                return Err(ValidationError::InvalidEcdsaSignature);
+            }
+            Ok(())
+        }
+        (Some(PublicKeyKeyMaterial::Mldsa(pk)), Some(SignatureSignature::Mldsa(sig))) => {
+            let ok = crypto.mldsa44_verify(&pk.data.mldsa, &sig.data.mldsa, signed_bytes)?;
+            if !ok {
+                return Err(ValidationError::InvalidMldsaSignature);
+            }
+            Ok(())
+        }
+        (
+            Some(PublicKeyKeyMaterial::HybridP256Mldsa(pk)),
+            Some(SignatureSignature::HybridP256Mldsa(sig)),
+        ) => {
+            let x: &[u8; 32] = pk
+                .data
+                .x
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let y: &[u8; 32] = pk
+                .data
+                .y
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let r: &[u8; 32] = sig
+                .data
+                .r
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let s: &[u8; 32] = sig
+                .data
+                .s
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ValidationError::MalformedSignatureContainer)?;
+            let ecdsa_ok = crypto.ecdsa_p256_verify(x, y, signed_bytes, r, s)?;
+            if !ecdsa_ok {
+                return Err(ValidationError::InvalidEcdsaSignature);
+            }
+            let mldsa_ok = crypto.mldsa44_verify(&pk.data.mldsa, &sig.data.mldsa, signed_bytes)?;
+            if !mldsa_ok {
+                return Err(ValidationError::InvalidMldsaSignature);
+            }
+            Ok(())
+        }
+        _ => Err(ValidationError::UnsupportedCryptoAlgorithm),
+    }
+}
+
+/// Checks whether a `KeyDomain` in `SIGC.PKEY` or `KROT.KFIP` is compatible with
+/// the payload's `ImageDomain` in `IMGD.VERS`.
+pub fn key_domain_matches_image_domain(key_domain: KeyDomain, image_domain: ImageDomain) -> bool {
+    match image_domain {
+        ImageDomain::PROD => matches!(
+            key_domain,
+            KeyDomain::ROTR | KeyDomain::PAYLOAD_PROD | KeyDomain::BIOS_PROD
+        ),
+        ImageDomain::DEV => matches!(
+            key_domain,
+            KeyDomain::ROTR | KeyDomain::PAYLOAD_DEV | KeyDomain::BIOS_DEV
+        ),
+        ImageDomain::TEST => matches!(key_domain, KeyDomain::PAYLOAD_TEST),
+        _ => false,
+    }
+}
+
+/// Verifies that `sigc`'s embedded `PKEY.key_domain` matches `imgd`'s `VERS.image_domain`
+/// and cryptographically verifies `sigc` over `imgd.container.as_bytes()`.
+#[inline]
+pub fn verify_imgd_sigc_with_crypto<C: ImgDescCrypto + ?Sized>(
+    crypto: &C,
+    imgd: &TlvItem<'_, ImageDescriptor>,
+    sigc: &TlvItem<'_, SignatureContainer>,
+) -> Result<(), ValidationError> {
+    let vers = imgd.version().ok_or(ValidationError::MissingVersion)?;
+    let pkey = sigc
+        .public_key()
+        .ok_or(ValidationError::MalformedSignatureContainer)?;
+    if !key_domain_matches_image_domain(pkey.data.key_domain, vers.data.image_domain) {
+        return Err(ValidationError::UntrustedOrRevokedKey {
+            key_domain: pkey.data.key_domain,
+        });
+    }
+    verify_sigc_with_crypto(crypto, imgd.container.as_bytes(), sigc)
+}
+
+/// Descriptor-verifying trait: abstracts `SIGC` cryptographic verification and `KROT`
+/// key-rotation authorization over the `ImageDescriptor` (`IMGD`) TLV container.
+///
+/// # Implementors
+/// - Host tooling (`tlvtool`): `HostDescriptorVerifier` (self-consistent or `--krr` mode)
+/// - Earl Grey target firmware: `EarlgreyDescriptorVerifier` (streamed `SIGC` check and sealed `KROT` policy)
+pub trait DescriptorVerifier {
+    /// Verifies a single `SIGC` signature container against the raw `IMGD` container bytes.
+    fn verify_signature_container(
+        &self,
+        imgd: &TlvItem<'_, ImageDescriptor>,
+        sigc: &TlvItem<'_, SignatureContainer>,
+    ) -> Result<(), ValidationError>;
+}
+
+/// Contiguous byte span in flash to be hashed as part of a `measurement_group`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteSpan {
+    pub offset: u32,
+    pub size: u32,
+}
+
+/// Controls which measurement groups (`measure_deferred` flag) are hashed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeasurementScope {
+    /// Verify all `MEAS` groups (default for host tooling `tlvtool imgdesc verify`).
+    All,
+    /// Verify only immediate boot groups (`measure_deferred == false`).
+    BootImmediateOnly,
+    /// Verify only post-boot deferred groups (`measure_deferred == true`).
+    DeferredOnly,
+}
+
+/// Region-measuring trait: abstracts flash reading and multi-span digest verification.
+///
+/// # Implementors
+/// - Host tooling (`tlvtool`): `SliceRegionHasher` (in-memory image slice, SHA-2 and SHA-3)
+/// - Earl Grey target firmware: `SpiFlashRegionHasher` (batches spans via `spi_flash_ops`
+///   IPC to `task_spidev`, streaming SPI flash reads into the hardware `HMAC` `SHA-256` block)
+pub trait RegionHasher {
+    /// Hashes `spans` in declaration order with `alg` and checks constant-time equality with `expected_digest`.
+    fn verify_measurement_group<I>(
+        &self,
+        group: u32,
+        alg: HashAlgorithm,
+        expected_digest: &[u8],
+        spans: I,
+    ) -> Result<(), ValidationError>
+    where
+        I: Iterator<Item = ByteSpan>;
+}
+
+/// Descriptor-signing trait: signs `IMGD` bytes and emits a detached `SIGC` TLV container.
+///
+/// # Implementors
+/// - Host tooling (`tlvtool`): `LocalSoftwareSigner` and external Cloud KMS / HSM wrappers
+/// - Earl Grey target firmware: omitted from firmware builds
+pub trait DescriptorSigner {
+    /// Signs raw `IMGD` TLV bytes (`imgd_bytes`) and writes a complete `SIGC` TLV (`PKEY` + `SIGN`)
+    /// into `out_buf`, returning the number of bytes written.
+    fn sign_descriptor(
+        &self,
+        imgd_bytes: &[u8],
+        out_buf: &mut [u8],
+    ) -> Result<usize, ValidationError>;
+}
+
+/// Returns an iterator of [`ByteSpan`]s for every `REGN` in `imgd` with `write_protect = true`.
+pub fn write_protected_spans<'a>(
+    imgd: &'a TlvItem<'a, ImageDescriptor>,
+) -> impl Iterator<Item = ByteSpan> + 'a {
+    imgd.region().filter_map(|r| {
+        if r.data.flags.write_protect() {
+            Some(ByteSpan {
+                offset: r.data.offset,
+                size: r.data.size,
+            })
+        } else {
+            None
+        }
+    })
+}
+
+/// Verifies `MEAS` groups in `imgd` according to `scope` (`All`, `BootImmediateOnly`, or
+/// `DeferredOnly`), feeding each group's measured `REGN` spans in the exact order they appear
+/// in `imgd.region()`.
+pub fn verify_all_measurements<H: RegionHasher + ?Sized>(
+    imgd: &TlvItem<'_, ImageDescriptor>,
+    hasher: &H,
+    scope: MeasurementScope,
+) -> Result<(), ValidationError> {
+    for meas in imgd.measurement() {
+        let group = meas.data.measurement_group;
+        let is_deferred = imgd
+            .region()
+            .find(|r| r.data.flags.measure() && r.data.measurement_group == group)
+            .is_some_and(|r| r.data.flags.measure_deferred());
+
+        if (scope == MeasurementScope::BootImmediateOnly && is_deferred)
+            || (scope == MeasurementScope::DeferredOnly && !is_deferred)
+        {
+            continue;
+        }
+
+        let (alg, expected_bytes): (HashAlgorithm, &[u8]) = match meas
+            .digest()
+            .ok_or(ValidationError::MissingMeasurementDigest { group })?
+        {
+            MeasurementDigest::Sha2256(d) => (HashAlgorithm::Sha2_256, d.data.data.as_bytes()),
+            MeasurementDigest::Sha2384(d) => (HashAlgorithm::Sha2_384, d.data.data.as_bytes()),
+            MeasurementDigest::Sha2512(d) => (HashAlgorithm::Sha2_512, d.data.data.as_bytes()),
+            MeasurementDigest::Sha3256(d) => (HashAlgorithm::Sha3_256, d.data.data.as_bytes()),
+            MeasurementDigest::Sha3384(d) => (HashAlgorithm::Sha3_384, d.data.data.as_bytes()),
+            MeasurementDigest::Sha3512(d) => (HashAlgorithm::Sha3_512, d.data.data.as_bytes()),
+        };
+
+        let spans = imgd.region().filter_map(move |r| {
+            if r.data.flags.measure() && r.data.measurement_group == group {
+                Some(ByteSpan {
+                    offset: r.data.offset,
+                    size: r.data.size,
+                })
+            } else {
+                None
+            }
+        });
+
+        hasher.verify_measurement_group(group, alg, expected_bytes, spans)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod test_mock_mldsa44 {
+    use crate::constant_time_eq;
+    use openprot_sha256_sw::Sha256;
+    use openprot_sha256_sw::sha256;
+
+    pub(crate) const MLDSA44_PUBLIC_KEY_BYTES: usize = 1312;
+    pub(crate) const MLDSA44_SIGNATURE_BYTES: usize = 2420;
+
+    fn expand_sha256_stream(domain: &[u8], seed: &[u8], out: &mut [u8]) {
+        for (idx, chunk) in out.chunks_mut(32).enumerate() {
+            let mut h = Sha256::new();
+            h.update(domain);
+            h.update(seed);
+            h.update(&(idx as u32).to_le_bytes());
+            let block = h.finalize();
+            chunk.copy_from_slice(&block[..chunk.len()]);
+        }
+    }
+
+    pub(crate) fn mock_mldsa44_pub_from_seed(seed: &[u8; 32]) -> [u8; MLDSA44_PUBLIC_KEY_BYTES] {
+        let mut pk = [0u8; MLDSA44_PUBLIC_KEY_BYTES];
+        expand_sha256_stream(b"MOCK-MLDSA44-PK", seed, &mut pk);
+        pk
+    }
+
+    pub(crate) fn mock_mldsa44_sign(
+        pub_key: &[u8; MLDSA44_PUBLIC_KEY_BYTES],
+        message: &[u8],
+    ) -> [u8; MLDSA44_SIGNATURE_BYTES] {
+        let msg_hash = sha256(message);
+        let mut tag_h = Sha256::new();
+        tag_h.update(b"MOCK-MLDSA44-SIG");
+        tag_h.update(pub_key);
+        tag_h.update(&msg_hash);
+        let tag = tag_h.finalize();
+
+        let mut sig = [0u8; MLDSA44_SIGNATURE_BYTES];
+        expand_sha256_stream(b"MOCK-MLDSA44-BLK", &tag, &mut sig);
+        sig
+    }
+
+    pub(crate) fn mock_mldsa44_verify(
+        pub_key: &[u8; MLDSA44_PUBLIC_KEY_BYTES],
+        signature: &[u8; MLDSA44_SIGNATURE_BYTES],
+        message: &[u8],
+    ) -> bool {
+        let expected = mock_mldsa44_sign(pub_key, message);
+        constant_time_eq(signature, &expected)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_mock_mldsa44::MLDSA44_PUBLIC_KEY_BYTES;
+    use crate::test_mock_mldsa44::mock_mldsa44_pub_from_seed;
+    use crate::test_mock_mldsa44::mock_mldsa44_sign;
+    use crate::test_mock_mldsa44::mock_mldsa44_verify;
     use crypto_tlv::HybridP256MlDsa44PublicMaterial;
-    use crypto_tlv::KeyDomain;
+    use crypto_tlv::HybridP256MlDsa44Signature;
     use crypto_tlv::MlDsa44PublicMaterial;
     use crypto_tlv::MlDsa44Signature;
     use crypto_tlv::P256PublicMaterial;
@@ -262,23 +686,22 @@ mod tests {
     use crypto_tlv::PublicKey;
     use crypto_tlv::Sha2_256Digest;
     use crypto_tlv::Signature;
-    use crypto_tlv::SignatureContainer;
     use identity_tlv::ImageFamily;
     use identity_tlv::ImageVendor;
-    use imgdesc_tlv::ImageDomain;
+    use imgdesc_tlv::ImageDescriptorContainer;
+    use imgdesc_tlv::ImageDescriptorContainerExt;
     use imgdesc_tlv::ImageVersion;
     use imgdesc_tlv::Measurement;
     use imgdesc_tlv::PayloadVersion;
     use imgdesc_tlv::Region;
     use imgdesc_tlv::RegionFlags;
     use imgdesc_tlv::Timestamp;
-    use openprot_sha256_sw::sha256;
+    use openprot_sha256_sw::Sha256;
     use openprot_tlv::TlvAny;
     use openprot_tlv::TlvBuilder;
     use openprot_tlv::TlvData;
     use openprot_tlv::TlvObject;
     use zerocopy::FromBytes;
-    use zerocopy::IntoBytes;
 
     struct TestValidator {
         expected_offset: Option<u32>,
@@ -300,6 +723,90 @@ mod tests {
     impl StructureValidator for TestValidator {
         fn validation_options(&self) -> ValidationOptions {
             test_opts_4k(self.expected_offset, self.flash_size)
+        }
+    }
+
+    struct MockCrypto;
+
+    impl ImgDescCrypto for MockCrypto {
+        fn ecdsa_p256_verify(
+            &self,
+            pub_key_x: &[u8; 32],
+            pub_key_y: &[u8; 32],
+            message: &[u8],
+            sig_r: &[u8; 32],
+            sig_s: &[u8; 32],
+        ) -> Result<bool, ValidationError> {
+            let hash = sha256(message);
+            // Deterministic test relationship: sig_r == SHA256(x || hash), sig_s == SHA256(y || hash)
+            let mut h1 = Sha256::new();
+            h1.update(pub_key_x);
+            h1.update(&hash);
+            let exp_r = h1.finalize();
+
+            let mut h2 = Sha256::new();
+            h2.update(pub_key_y);
+            h2.update(&hash);
+            let exp_s = h2.finalize();
+
+            Ok(constant_time_eq(sig_r, &exp_r) && constant_time_eq(sig_s, &exp_s))
+        }
+
+        fn mldsa44_verify(
+            &self,
+            pub_key: &[u8; 1312],
+            signature: &[u8; 2420],
+            message: &[u8],
+        ) -> Result<bool, ValidationError> {
+            Ok(mock_mldsa44_verify(pub_key, signature, message))
+        }
+    }
+
+    fn mock_ecdsa_sign(x: &[u8; 32], y: &[u8; 32], hash: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
+        let mut h1 = Sha256::new();
+        h1.update(x);
+        h1.update(hash);
+        let r = h1.finalize();
+
+        let mut h2 = Sha256::new();
+        h2.update(y);
+        h2.update(hash);
+        let s = h2.finalize();
+        (r, s)
+    }
+
+    struct SliceHasher<'a>(&'a [u8]);
+
+    impl<'a> RegionHasher for SliceHasher<'a> {
+        fn verify_measurement_group<I>(
+            &self,
+            group: u32,
+            alg: HashAlgorithm,
+            expected_digest: &[u8],
+            spans: I,
+        ) -> Result<(), ValidationError>
+        where
+            I: Iterator<Item = ByteSpan>,
+        {
+            if alg != HashAlgorithm::Sha2_256 {
+                return Err(ValidationError::UnsupportedCryptoAlgorithm);
+            }
+            let mut hasher = Sha256::new();
+            for span in spans {
+                let start = span.offset as usize;
+                let end = start + span.size as usize;
+                let slice = self
+                    .0
+                    .get(start..end)
+                    .ok_or(ValidationError::FlashReadError)?;
+                hasher.update(slice);
+            }
+            let digest = hasher.finalize();
+            if constant_time_eq(&digest, expected_digest) {
+                Ok(())
+            } else {
+                Err(ValidationError::RegionHashMismatch { group })
+            }
         }
     }
 
@@ -371,6 +878,40 @@ mod tests {
         })
         .unwrap();
 
+        b.finish().into_bytes(buf).unwrap()
+    }
+
+    fn wrap_imgc_p256<'a>(
+        buf: &'a mut [u32],
+        imgd_bytes: &[u8],
+        pk_x: &[u8; 32],
+        pk_y: &[u8; 32],
+        key_domain: KeyDomain,
+    ) -> &'a [u8] {
+        let imgd_data = TlvData::overlay_bytes(imgd_bytes).unwrap();
+        let imgd_item = imgd_data.iter::<ImageDescriptor>().next().unwrap();
+        let digest = compute_imgd_digest(&imgd_item);
+        let (r, s) = mock_ecdsa_sign(pk_x, pk_y, &digest);
+
+        let (_, mut b) = TlvBuilder::new::<ImageDescriptorContainer>(buf).unwrap();
+        b.add_copy(&imgd_item).unwrap();
+        b.add_in::<SignatureContainer, _>(|_, sb| {
+            sb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = key_domain;
+                let k = pb.add::<P256PublicMaterial>()?;
+                k.x.as_mut_bytes().copy_from_slice(pk_x);
+                k.y.as_mut_bytes().copy_from_slice(pk_y);
+                Ok(())
+            })?;
+            sb.add_in::<Signature, _>(|_, sigb| {
+                let sig = sigb.add::<P256Signature>()?;
+                sig.r.as_mut_bytes().copy_from_slice(&r);
+                sig.s.as_mut_bytes().copy_from_slice(&s);
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .unwrap();
         b.finish().into_bytes(buf).unwrap()
     }
 
@@ -512,7 +1053,7 @@ mod tests {
             (P256Signature::TAG, 15u16),
             (P256Signature::TAG, 17u16),
             (MlDsa44Signature::TAG, 328u16), // PKEY size instead of SIGN (605 words)
-            (crypto_tlv::HybridP256MlDsa44Signature::TAG, 344u16), // PKEY size instead of SIGN (621 words)
+            (HybridP256MlDsa44Signature::TAG, 344u16), // PKEY size instead of SIGN (621 words)
         ] {
             let mut buf = [0u32; 400];
             buf[0] = Signature::TAG;
@@ -903,7 +1444,7 @@ mod tests {
             blg.add_in::<PublicKey, _>(|pkey, pb| {
                 pkey.key_domain = KeyDomain::PAYLOAD_PROD;
                 let k = pb.add::<MlDsa44PublicMaterial>()?;
-                k.mldsa = [0x42u8; 1312];
+                k.mldsa = [0x42u8; MLDSA44_PUBLIC_KEY_BYTES];
                 Ok(())
             })
             .unwrap();
@@ -1308,6 +1849,259 @@ mod tests {
         assert_eq!(
             parse_and_validate_imgd_with_options(&buf.as_bytes()[..len], &opts, None).err(),
             Some(ValidationError::DuplicateMeasurementGroup { group: 1 })
+        );
+    }
+
+    #[test]
+    fn test_granular_signature_errors_and_verify_imgd_sigc() {
+        // 1. Full (ImageDomain x KeyDomain) compatibility matrix:
+        let all_key_domains = [
+            KeyDomain::UNSPECIFIED,
+            KeyDomain::PAYLOAD_PROD,
+            KeyDomain::PAYLOAD_DEV,
+            KeyDomain::PAYLOAD_TEST,
+            KeyDomain::ROTR,
+            KeyDomain::BIOS_PROD,
+            KeyDomain::BIOS_DEV,
+        ];
+        for kd in all_key_domains {
+            assert_eq!(
+                key_domain_matches_image_domain(kd, ImageDomain::PROD),
+                matches!(
+                    kd,
+                    KeyDomain::ROTR | KeyDomain::PAYLOAD_PROD | KeyDomain::BIOS_PROD
+                ),
+                "PROD x {kd:?}"
+            );
+            assert_eq!(
+                key_domain_matches_image_domain(kd, ImageDomain::DEV),
+                matches!(
+                    kd,
+                    KeyDomain::ROTR | KeyDomain::PAYLOAD_DEV | KeyDomain::BIOS_DEV
+                ),
+                "DEV x {kd:?}"
+            );
+            assert_eq!(
+                key_domain_matches_image_domain(kd, ImageDomain::TEST),
+                kd == KeyDomain::PAYLOAD_TEST,
+                "TEST x {kd:?}"
+            );
+            assert!(
+                !key_domain_matches_image_domain(kd, ImageDomain::UNSPECIFIED),
+                "UNSPECIFIED x {kd:?}"
+            );
+        }
+
+        // 2. Hybrid M4P2 happy path + granular errors (InvalidEcdsaSignature, InvalidMldsaSignature, CryptoBackendError):
+        let seed = [0x55u8; 32];
+        let mldsa_pk = mock_mldsa44_pub_from_seed(&seed);
+        let pk_x = [0x11u8; 32];
+        let pk_y = [0x22u8; 32];
+        let msg = b"test signed payload";
+        let digest = sha256(msg);
+        let (r, s) = mock_ecdsa_sign(&pk_x, &pk_y, &digest);
+        let mldsa_sig = mock_mldsa44_sign(&mldsa_pk, msg);
+
+        let build_hybrid_sigc = |buf: &mut [u32], bad_ecdsa: bool, bad_mldsa: bool| -> usize {
+            let (_, mut sb) = TlvBuilder::new::<SignatureContainer>(buf).unwrap();
+            sb.add_in::<PublicKey, _>(|pkey, pb| {
+                pkey.key_domain = KeyDomain::ROTR;
+                let k = pb.add::<HybridP256MlDsa44PublicMaterial>()?;
+                k.x.as_mut_bytes().copy_from_slice(&pk_x);
+                k.y.as_mut_bytes().copy_from_slice(&pk_y);
+                k.mldsa = mldsa_pk;
+                Ok(())
+            })
+            .unwrap();
+            sb.add_in::<Signature, _>(|_, sigb| {
+                let sig = sigb.add::<HybridP256MlDsa44Signature>()?;
+                let mut r_mod = r;
+                if bad_ecdsa {
+                    r_mod[0] ^= 0xFF;
+                }
+                sig.r.as_mut_bytes().copy_from_slice(&r_mod);
+                sig.s.as_mut_bytes().copy_from_slice(&s);
+                let mut mldsa_mod = mldsa_sig;
+                if bad_mldsa {
+                    mldsa_mod[0] ^= 0xFF;
+                }
+                sig.mldsa = mldsa_mod;
+                Ok(())
+            })
+            .unwrap();
+            sb.finish().into_bytes(buf).unwrap().len()
+        };
+
+        let mut good_buf = [0u32; 1500];
+        let good_len = build_hybrid_sigc(&mut good_buf, false, false);
+        let good_sigc = TlvData::overlay_bytes(&good_buf.as_bytes()[..good_len])
+            .unwrap()
+            .iter::<SignatureContainer>()
+            .next()
+            .unwrap();
+        verify_sigc_with_crypto(&MockCrypto, msg, &good_sigc).unwrap();
+
+        let mut sigc_buf = [0u32; 1500];
+        let bad_ecdsa_len = build_hybrid_sigc(&mut sigc_buf, true, false);
+        let bad_ecdsa_sigc = TlvData::overlay_bytes(&sigc_buf.as_bytes()[..bad_ecdsa_len])
+            .unwrap()
+            .iter::<SignatureContainer>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            verify_sigc_with_crypto(&MockCrypto, msg, &bad_ecdsa_sigc),
+            Err(ValidationError::InvalidEcdsaSignature)
+        );
+
+        let mut sigc_buf2 = [0u32; 1500];
+        let bad_mldsa_len = build_hybrid_sigc(&mut sigc_buf2, false, true);
+        let bad_mldsa_sigc = TlvData::overlay_bytes(&sigc_buf2.as_bytes()[..bad_mldsa_len])
+            .unwrap()
+            .iter::<SignatureContainer>()
+            .next()
+            .unwrap();
+        assert_eq!(
+            verify_sigc_with_crypto(&MockCrypto, msg, &bad_mldsa_sigc),
+            Err(ValidationError::InvalidMldsaSignature)
+        );
+
+        struct FailingBackendCrypto;
+        impl ImgDescCrypto for FailingBackendCrypto {
+            fn ecdsa_p256_verify(
+                &self,
+                _pub_key_x: &[u8; 32],
+                _pub_key_y: &[u8; 32],
+                _message: &[u8],
+                _sig_r: &[u8; 32],
+                _sig_s: &[u8; 32],
+            ) -> Result<bool, ValidationError> {
+                Err(ValidationError::CryptoBackendError(0xDEAD_BEEF))
+            }
+            fn mldsa44_verify(
+                &self,
+                _pub_key: &[u8; 1312],
+                _signature: &[u8; 2420],
+                _message: &[u8],
+            ) -> Result<bool, ValidationError> {
+                Err(ValidationError::CryptoBackendError(0xDEAD_BEEF))
+            }
+        }
+        assert_eq!(
+            verify_sigc_with_crypto(&FailingBackendCrypto, msg, &bad_mldsa_sigc),
+            Err(ValidationError::CryptoBackendError(0xDEAD_BEEF))
+        );
+
+        // 3. verify_imgd_sigc_with_crypto (including ?Sized &dyn ImgDescCrypto and wrong key_domain):
+        let mut flash = [0xAAu8; 0x5000];
+        flash[0x0000..0x2000].fill(0x11);
+        flash[0x4000..0x5000].fill(0x22);
+        let mut imgd_buf = [0u32; 256];
+        let imgd_bytes = build_valid_imgd(&mut imgd_buf, &flash);
+        let imgd = TlvData::overlay_bytes(imgd_bytes)
+            .unwrap()
+            .iter::<ImageDescriptor>()
+            .next()
+            .unwrap();
+
+        let prod_pk_x = [0x33u8; 32];
+        let prod_pk_y = [0x44u8; 32];
+        let mut prod_imgc_buf = [0u32; 512];
+        let prod_imgc_bytes = wrap_imgc_p256(
+            &mut prod_imgc_buf,
+            imgd_bytes,
+            &prod_pk_x,
+            &prod_pk_y,
+            KeyDomain::PAYLOAD_PROD,
+        );
+        let prod_imgc = TlvData::overlay_bytes(prod_imgc_bytes)
+            .unwrap()
+            .iter::<ImageDescriptorContainer>()
+            .next()
+            .unwrap();
+        let prod_sigc = prod_imgc.signature().next().unwrap();
+
+        let dyn_crypto: &dyn ImgDescCrypto = &MockCrypto;
+        verify_imgd_sigc_with_crypto(dyn_crypto, &imgd, &prod_sigc).unwrap();
+
+        let mut dev_imgc_buf = [0u32; 512];
+        let dev_imgc_bytes = wrap_imgc_p256(
+            &mut dev_imgc_buf,
+            imgd_bytes,
+            &prod_pk_x,
+            &prod_pk_y,
+            KeyDomain::PAYLOAD_DEV,
+        );
+        let dev_imgc = TlvData::overlay_bytes(dev_imgc_bytes)
+            .unwrap()
+            .iter::<ImageDescriptorContainer>()
+            .next()
+            .unwrap();
+        let dev_sigc = dev_imgc.signature().next().unwrap();
+        assert_eq!(
+            verify_imgd_sigc_with_crypto(dyn_crypto, &imgd, &dev_sigc),
+            Err(ValidationError::UntrustedOrRevokedKey {
+                key_domain: KeyDomain::PAYLOAD_DEV,
+            })
+        );
+    }
+
+    #[test]
+    fn test_deferred_only_measurements_and_write_protected_spans() {
+        let mut flash = [0xAAu8; 0x5000];
+        flash[0x0000..0x2000].fill(0x11);
+        flash[0x4000..0x5000].fill(0x22);
+
+        let mut imgd_buf = [0u32; 256];
+        let imgd_bytes = build_valid_imgd(&mut imgd_buf, &flash);
+        let validator = TestValidator {
+            expected_offset: Some(0x2000),
+            flash_size: Some(0x5000),
+        };
+        let imgd = validator
+            .parse_and_validate_descriptor(imgd_bytes, None)
+            .unwrap();
+
+        // 1. write_protected_spans yields only REGNs with write_protect = true in order:
+        let mut wp_iter = write_protected_spans(&imgd);
+        assert_eq!(
+            wp_iter.next(),
+            Some(ByteSpan {
+                offset: 0x0000,
+                size: 0x2000,
+            })
+        );
+        assert_eq!(
+            wp_iter.next(),
+            Some(ByteSpan {
+                offset: 0x2000,
+                size: 0x2000,
+            })
+        );
+        assert_eq!(wp_iter.next(), None);
+
+        // 2. MeasurementScope::DeferredOnly skips immediate group 1 and checks deferred group 2:
+        // Corrupt immediate boot region (group 1) -> DeferredOnly succeeds, BootImmediateOnly fails:
+        flash[0x0000] ^= 0xFF;
+        let hasher_bad_boot = SliceHasher(&flash);
+        verify_all_measurements(&imgd, &hasher_bad_boot, MeasurementScope::DeferredOnly).unwrap();
+        assert_eq!(
+            verify_all_measurements(&imgd, &hasher_bad_boot, MeasurementScope::BootImmediateOnly),
+            Err(ValidationError::RegionHashMismatch { group: 1 })
+        );
+
+        // Restore boot region and corrupt deferred region (group 2) -> DeferredOnly fails, BootImmediateOnly succeeds:
+        flash[0x0000] ^= 0xFF;
+        flash[0x4000] ^= 0xFF;
+        let hasher_bad_deferred = SliceHasher(&flash);
+        verify_all_measurements(
+            &imgd,
+            &hasher_bad_deferred,
+            MeasurementScope::BootImmediateOnly,
+        )
+        .unwrap();
+        assert_eq!(
+            verify_all_measurements(&imgd, &hasher_bad_deferred, MeasurementScope::DeferredOnly),
+            Err(ValidationError::RegionHashMismatch { group: 2 })
         );
     }
 }
