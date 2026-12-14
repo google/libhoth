@@ -775,7 +775,8 @@ struct libhoth_device* htool_libhoth_device(void) {
   return result;
 }
 
-int htool_external_usb_host_check_presence(const struct htool_invocation* inv) {
+static int htool_external_usb_host_check_presence(
+    const struct htool_invocation* inv) {
   struct libhoth_device* dev = htool_libhoth_device();
   if (!dev) {
     return -1;
@@ -801,7 +802,7 @@ int htool_external_usb_host_check_presence(const struct htool_invocation* inv) {
   }
 }
 
-int htool_controlled_storage_write(const struct htool_invocation* inv) {
+static int htool_controlled_storage_write(const struct htool_invocation* inv) {
   struct libhoth_device* dev = htool_libhoth_device();
 
   if (!dev) {
@@ -855,7 +856,7 @@ cleanup:
   return result;
 }
 
-int htool_controlled_storage_read(const struct htool_invocation* inv) {
+static int htool_controlled_storage_read(const struct htool_invocation* inv) {
   struct libhoth_device* dev = htool_libhoth_device();
 
   if (!dev) {
@@ -905,7 +906,7 @@ int htool_controlled_storage_read(const struct htool_invocation* inv) {
   return 0;
 }
 
-int htool_controlled_storage_delete(const struct htool_invocation* inv) {
+static int htool_controlled_storage_delete(const struct htool_invocation* inv) {
   struct libhoth_device* dev = htool_libhoth_device();
 
   if (!dev) {

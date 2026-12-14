@@ -30,8 +30,8 @@
 #include "htool_console.h"
 #include "transports/libhoth_device.h"
 
-const char kAnsiReset[] = "\033[0m";
-const char kAnsiRed[] = "\033[31m";
+static const char kAnsiReset[] = "\033[0m";
+static const char kAnsiRed[] = "\033[31m";
 
 static bool set_raw_terminal(int fd, struct termios* old_termios,
                              const struct libhoth_htool_console_opts* opts) {
@@ -57,7 +57,7 @@ static bool set_raw_terminal(int fd, struct termios* old_termios,
   return true;
 }
 
-void restore_terminal(int fd, const struct termios* old_termios) {
+static void restore_terminal(int fd, const struct termios* old_termios) {
   tcsetattr(fd, TCSANOW, old_termios);
 }
 
@@ -149,7 +149,7 @@ libhoth_error htool_console_run(struct libhoth_device* dev,
   return status;
 }
 
-libhoth_error htool_console_snapshot_legacy(struct libhoth_device* dev) {
+static libhoth_error htool_console_snapshot_legacy(struct libhoth_device* dev) {
   size_t response_bytes_written;
   libhoth_error status =
       libhoth_hostcmd_exec(dev, HOTH_CMD_CONSOLE_REQUEST, 0, NULL, 0, NULL, 0,

@@ -140,7 +140,7 @@ int htool_payload_read(const struct htool_invocation* inv) {
   return 0;
 }
 
-const char* payload_update_getstatus_valid_string(uint8_t v) {
+static const char* payload_update_getstatus_valid_string(uint8_t v) {
   switch (v) {
     case 0:
       return "Invalid";
@@ -155,7 +155,7 @@ const char* payload_update_getstatus_valid_string(uint8_t v) {
   }
 }
 
-const char* payload_update_getstatus_half_string(uint8_t h) {
+static const char* payload_update_getstatus_half_string(uint8_t h) {
   switch (h) {
     case 0:
       return "A";

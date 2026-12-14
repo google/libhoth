@@ -7,7 +7,7 @@
 #include "htool_target_control.h"
 #include "tools/common/htool_cmd.h"
 
-const char* sbs_single_status_str(uint16_t status);
+static const char* sbs_single_status_str(uint16_t status);
 
 static int sbs_single_perform_action(enum hoth_target_control_action action) {
   struct hoth_response_target_control response;
@@ -34,7 +34,7 @@ static int sbs_single_get_status(void) {
   return 0;
 }
 
-const char* sbs_single_status_str(uint16_t status) {
+static const char* sbs_single_status_str(uint16_t status) {
   switch (status) {
     case HOTH_TARGET_CONTROL_SBS_SINGLE_MUX_CONNECTED_FLASH_TO_ROT:
       return "Flash connected to RoT";

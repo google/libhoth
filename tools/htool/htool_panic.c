@@ -25,7 +25,7 @@
 #include "protocol/panic.h"
 #include "tools/common/htool_cmd.h"
 
-int dump_panic_record_to_file(
+static int dump_panic_record_to_file(
     const char* filename,
     const struct hoth_response_persistent_panic_info* panic) {
   FILE* file = fopen(filename, "wb");

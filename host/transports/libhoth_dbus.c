@@ -186,7 +186,8 @@ static libhoth_error reconnect(struct libhoth_device* dev) {
   return HOTH_SUCCESS;
 }
 
-char* with_hoth_id(const char* base, char delimiter, const char* hoth_id) {
+static char* with_hoth_id(const char* base, char delimiter,
+                          const char* hoth_id) {
   size_t base_len = strlen(base);
   size_t hoth_id_len = strlen(hoth_id);
 

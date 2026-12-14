@@ -155,7 +155,7 @@ static libusb_device* select_device(
   return param.first_match;
 }
 
-libusb_context* htool_libusb_context(void) {
+static libusb_context* htool_libusb_context(void) {
   static libusb_context* result;
   if (result) {
     return result;
@@ -219,8 +219,9 @@ static int parse_usb_loc(const char* s, struct libhoth_usb_loc* loc) {
   return 0;
 }
 
-bool filter_by_usb_loc(void* cb_param, libusb_device* dev,
-                       const struct libusb_device_descriptor* descriptor) {
+static bool filter_by_usb_loc(
+    void* cb_param, libusb_device* dev,
+    const struct libusb_device_descriptor* descriptor) {
   struct libhoth_usb_loc* desired_loc = (struct libhoth_usb_loc*)cb_param;
   struct libhoth_usb_loc device_loc;
   int rv = libhoth_get_usb_loc(dev, &device_loc);
@@ -236,7 +237,7 @@ bool filter_by_usb_loc(void* cb_param, libusb_device* dev,
          0;
 }
 
-bool filter_by_usb_product_substr(
+static bool filter_by_usb_product_substr(
     void* cb_param, libusb_device* dev,
     const struct libusb_device_descriptor* descriptor) {
   const char* usb_product_substr = (const char*)cb_param;
@@ -257,12 +258,13 @@ bool filter_by_usb_product_substr(
   return strstr(product_name, usb_product_substr) != NULL;
 }
 
-bool filter_allow_all(void* cb_param, libusb_device* dev,
-                      const struct libusb_device_descriptor* descriptor) {
+static bool filter_allow_all(
+    void* cb_param, libusb_device* dev,
+    const struct libusb_device_descriptor* descriptor) {
   return true;
 }
 
-libusb_device* htool_libusb_device(void) {
+static libusb_device* htool_libusb_device(void) {
   static libusb_device* result;
   if (result) {
     return result;

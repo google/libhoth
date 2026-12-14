@@ -54,7 +54,7 @@ int htool_rot_usb_muxctrl_get(const struct htool_invocation* inv) {
   return 0;
 }
 
-int rot_usb_mux_control_change_select(
+static int rot_usb_mux_control_change_select(
     const enum hoth_target_control_action action) {
   struct hoth_response_target_control response;
 

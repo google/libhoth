@@ -25,13 +25,13 @@
 #include "host_cmd.h"
 #include "protocol/status.h"
 
-const uint8_t SPI_OP_PAGE_PROGRAM = 0x02;
-const uint8_t SPI_OP_READ = 0x03;
-const uint8_t SPI_OP_ERASE_4K = 0x20;
-const uint8_t SPI_OP_ERASE_64K = 0xd8;
-const uint8_t SPI_OP_WRITE_ENABLE = 0x06;
-const uint8_t SPI_OP_ENTER_4B = 0xb7;
-const uint8_t SPI_OP_READ_STATUS = 0x05;
+static const uint8_t SPI_OP_PAGE_PROGRAM = 0x02;
+static const uint8_t SPI_OP_READ = 0x03;
+static const uint8_t SPI_OP_ERASE_4K = 0x20;
+static const uint8_t SPI_OP_ERASE_64K = 0xd8;
+static const uint8_t SPI_OP_WRITE_ENABLE = 0x06;
+static const uint8_t SPI_OP_ENTER_4B = 0xb7;
+static const uint8_t SPI_OP_READ_STATUS = 0x05;
 
 struct spi_operation_transaction {
   size_t header_offset;

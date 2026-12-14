@@ -108,7 +108,7 @@ int htool_get_signed_attestation_pub_cert(const struct htool_invocation* inv) {
       sizeof(response_storage_hdr));
 }
 
-int htool_get_alias_key_v0_cert(const struct htool_invocation* inv) {
+static int htool_get_alias_key_v0_cert(const struct htool_invocation* inv) {
   uint8_t cert[ALIAS_KEY_V0_SIZE] = {0};
   uint8_t response_storage_hdr[HOTH_SECURITY_V2_RESPONSE_SIZE(1) +
                                ALIAS_KEY_V0_SIZE] = {};
@@ -118,7 +118,7 @@ int htool_get_alias_key_v0_cert(const struct htool_invocation* inv) {
       ALIAS_KEY_V0_SIZE, response_storage_hdr, sizeof(response_storage_hdr));
 }
 
-int htool_get_alias_key_v1_cert(const struct htool_invocation* inv) {
+static int htool_get_alias_key_v1_cert(const struct htool_invocation* inv) {
   uint8_t cert[ALIAS_KEY_V1_SIZE] = {0};
   uint8_t response_storage_hdr[HOTH_SECURITY_V2_RESPONSE_SIZE(1) +
                                ALIAS_KEY_V1_SIZE] = {};
