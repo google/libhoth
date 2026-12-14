@@ -20,6 +20,7 @@ rust_library(
     name = "imgdesc",
     srcs = [
         "lib.rs",
+        "streaming.rs",
         "validator.rs",
     ],
     crate_name = "openprot_imgdesc",

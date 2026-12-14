@@ -17,6 +17,7 @@
 
 #![no_std]
 
+pub mod streaming;
 pub mod validator;
 
 use core::hint::black_box;
@@ -36,6 +37,18 @@ use openprot_sha256_sw::sha256;
 use openprot_tlv::TlvItem;
 use zerocopy::IntoBytes;
 
+pub use streaming::DescriptorSource;
+pub use streaming::MAX_FIRMWARE_IMGD_WORDS;
+pub use streaming::MAX_PKEY_WORDS;
+pub use streaming::MAX_STREAMED_SIGCS;
+pub use streaming::SIGC_WORK_WORDS;
+pub use streaming::SigcSpan;
+pub use streaming::SliceSource;
+pub use streaming::VALIDATION_SCRATCH_WORDS;
+pub use streaming::peek_streamed_imgd_words;
+pub use streaming::read_pkey_from_span;
+pub use streaming::stream_and_validate_imgc;
+pub use streaming::stream_and_validate_imgd_prefix;
 pub use validator::cast_exact_leaf;
 pub use validator::check_header_allow_padding;
 pub use validator::check_header_no_padding;
@@ -204,6 +217,8 @@ pub enum ValidationError {
     NonZeroPaddingBytes,
     OutOfOrderOrInterleavedSubTlv,
     MissingImageDescriptor,
+    DuplicateImageDescriptor,
+    MissingSignatureContainer,
     InvalidIdentifier,
     DescriptorOffsetMismatch {
         expected: u32,
@@ -268,6 +283,7 @@ pub enum ValidationError {
         count: usize,
     },
     DescriptorTooLarge,
+    TooManySignatures,
     FlashReadError,
 }
 
@@ -300,6 +316,20 @@ pub trait StructureValidator {
         imgc_total_len: Option<u32>,
     ) -> Result<TlvItem<'a, ImageDescriptor>, ValidationError> {
         parse_and_validate_imgd_with_options(bytes, &self.validation_options(), imgc_total_len)
+    }
+    /// Streams and structurally validates an `IMGC` container at `offset` in `source`,
+    /// reading the inner `IMGD` into `imgd_buf` and recording validated `SIGC` spans into
+    /// `out_spans`.
+    #[inline]
+    fn stream_and_validate_container<'a, S: DescriptorSource + ?Sized>(
+        &self,
+        source: &S,
+        offset: usize,
+        imgd_buf: &'a mut [u32],
+        work_buf: &mut [u32],
+        out_spans: &mut [SigcSpan],
+    ) -> Result<(TlvItem<'a, ImageDescriptor>, usize), ValidationError> {
+        stream_and_validate_imgc(source, offset, self, imgd_buf, work_buf, out_spans)
     }
 }
 
