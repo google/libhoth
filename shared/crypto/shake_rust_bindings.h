@@ -23,8 +23,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-typedef struct MutaskShake256Context {
+typedef struct OpenprotShake256Context {
   uint64_t _opaque[30];
-} MutaskShake256Context;
+} OpenprotShake256Context;
 
 #endif  /* SHAKE_RUST_BINDINGS_H */

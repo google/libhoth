@@ -12,19 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "mutask/contrib/crypto/shake.h"
+#include "shared/crypto/shake.h"
 
 #include <gtest/gtest.h>
 
 namespace {
 
 TEST(Shake256Test, EmptyInput) {
-  MutaskShake256Context shake;
-  mutask_shake256_init(&shake);
+  OpenprotShake256Context shake;
+  openprot_shake256_init(&shake);
 
   uint8_t output[64];
-  mutask_shake256_squeeze(&shake, output, sizeof(output));
-  mutask_shake256_free(&shake);
+  openprot_shake256_squeeze(&shake, output, sizeof(output));
+  openprot_shake256_free(&shake);
 
   static const uint8_t expected[64] = {
       0x46, 0xb9, 0xdd, 0x2b, 0x0b, 0xa8, 0x8d, 0x13, 0x23, 0x3b, 0x3f,
@@ -38,15 +38,15 @@ TEST(Shake256Test, EmptyInput) {
 }
 
 TEST(Shake256Test, OneByteInput) {
-  MutaskShake256Context shake;
-  mutask_shake256_init(&shake);
+  OpenprotShake256Context shake;
+  openprot_shake256_init(&shake);
 
   uint8_t one_byte = 0x00;
-  mutask_shake256_absorb(&shake, &one_byte, 1);
+  openprot_shake256_absorb(&shake, &one_byte, 1);
 
   uint8_t output[32];
-  mutask_shake256_squeeze(&shake, output, sizeof(output));
-  mutask_shake256_free(&shake);
+  openprot_shake256_squeeze(&shake, output, sizeof(output));
+  openprot_shake256_free(&shake);
 
   static const uint8_t expected[32] = {
       0xb8, 0xd0, 0x1d, 0xf8, 0x55, 0xf7, 0x07, 0x58, 0x82, 0xc6, 0x36,

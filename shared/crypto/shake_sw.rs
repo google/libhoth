@@ -14,30 +14,38 @@
 
 #![no_std]
 
-use mutask_shake::Shake256;
+use openprot_shake::Shake256;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct MutaskShake256Context {
+pub struct OpenprotShake256Context {
     pub _opaque: [u64; 30],
 }
 
 unsafe extern "C" {
-    fn mutask_shake256_init(ctx: *mut MutaskShake256Context);
-    fn mutask_shake256_absorb(ctx: *mut MutaskShake256Context, input: *const u8, input_len: usize);
-    fn mutask_shake256_squeeze(ctx: *mut MutaskShake256Context, output: *mut u8, output_len: usize);
-    fn mutask_shake256_free(ctx: *mut MutaskShake256Context);
+    fn openprot_shake256_init(ctx: *mut OpenprotShake256Context);
+    fn openprot_shake256_absorb(
+        ctx: *mut OpenprotShake256Context,
+        input: *const u8,
+        input_len: usize,
+    );
+    fn openprot_shake256_squeeze(
+        ctx: *mut OpenprotShake256Context,
+        output: *mut u8,
+        output_len: usize,
+    );
+    fn openprot_shake256_free(ctx: *mut OpenprotShake256Context);
 }
 
 pub struct SoftShake256 {
-    ctx: MutaskShake256Context,
+    ctx: OpenprotShake256Context,
 }
 
 impl SoftShake256 {
     pub fn new() -> Self {
-        let mut ctx = MutaskShake256Context { _opaque: [0; 30] };
+        let mut ctx = OpenprotShake256Context { _opaque: [0; 30] };
         unsafe {
-            mutask_shake256_init(&mut ctx);
+            openprot_shake256_init(&mut ctx);
         }
         Self { ctx }
     }
@@ -52,13 +60,13 @@ impl Default for SoftShake256 {
 impl Shake256 for SoftShake256 {
     fn absorb(&mut self, data: &[u8]) {
         unsafe {
-            mutask_shake256_absorb(&mut self.ctx, data.as_ptr(), data.len());
+            openprot_shake256_absorb(&mut self.ctx, data.as_ptr(), data.len());
         }
     }
 
     fn squeeze(mut self, out: &mut [u8]) -> &mut [u8] {
         unsafe {
-            mutask_shake256_squeeze(&mut self.ctx, out.as_mut_ptr(), out.len());
+            openprot_shake256_squeeze(&mut self.ctx, out.as_mut_ptr(), out.len());
         }
         out
     }
@@ -67,7 +75,7 @@ impl Shake256 for SoftShake256 {
 impl Drop for SoftShake256 {
     fn drop(&mut self) {
         unsafe {
-            mutask_shake256_free(&mut self.ctx);
+            openprot_shake256_free(&mut self.ctx);
         }
     }
 }
