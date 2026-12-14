@@ -284,28 +284,6 @@ fn test_build_checks_an_expected_fingerprint() {
     assert!(stderr.contains(P256_SPKI_PEM_FP), "{stderr}");
 }
 
-/// Filler hybrid signing inputs, written to scratch as `krr sign` expects them.
-///
-/// Returns the four paths in the order the command line takes them: EC public
-/// key, ML-DSA public key, EC signature, ML-DSA signature.
-fn write_key_material(prefix: &str) -> [PathBuf; 4] {
-    let mut ec_public_key = vec![1u8; 32];
-    ec_public_key.extend_from_slice(&[2u8; 32]);
-
-    [
-        ("ec.pub", ec_public_key),
-        ("mldsa.pub", vec![3u8; 1312]),
-        ("ec.sig", vec![1u8; 64]),
-        ("mldsa.sig", vec![2u8; 2420]),
-    ]
-    .map(|(name, bytes)| {
-        let path = PathBuf::from(std::env::var(TEST_TEMPDIR).expect("TEST_TMPDIR is not set"))
-            .join(format!("{}_{}", prefix, name));
-        std::fs::write(&path, bytes).expect("failed to write key material");
-        path
-    })
-}
-
 /// Builds an unsigned record with `krr build` and returns its path.
 fn build_unsigned(prefix: &str) -> PathBuf {
     let config = write_config(&format!("{}_config.json", prefix));
@@ -319,6 +297,28 @@ fn build_unsigned(prefix: &str) -> PathBuf {
         record.to_str().unwrap(),
     ]);
     record
+}
+
+/// Signs `record` and writes the four artefacts `krr sign` expects.
+///
+/// Returns the paths in the order the command line takes them: EC public key,
+/// ML-DSA public key, EC signature, ML-DSA signature.
+fn write_key_material(prefix: &str, record: &Path) -> [PathBuf; 4] {
+    let bytes = std::fs::read(record).expect("failed to read the unsigned record");
+    let signed = tlvtool_test_signer::sign(&[0x2a; 32], &[0x5c; 32], &bytes);
+
+    [
+        ("ec.pub", signed.ec_public_key),
+        ("mldsa.pub", signed.mldsa_public_key),
+        ("ec.sig", signed.ec_signature),
+        ("mldsa.sig", signed.mldsa_signature),
+    ]
+    .map(|(name, bytes)| {
+        let path = PathBuf::from(std::env::var(TEST_TEMPDIR).expect("TEST_TMPDIR is not set"))
+            .join(format!("{}_{}", prefix, name));
+        std::fs::write(&path, bytes).expect("failed to write key material");
+        path
+    })
 }
 
 /// Returns `krr sign` arguments for `record`, writing to `out` if given.
@@ -346,7 +346,7 @@ fn sign_args(record: &Path, keys: &[PathBuf; 4], out: Option<&Path>) -> Vec<Stri
 #[test]
 fn test_sign_writes_the_output_file() {
     let record = build_unsigned("sign_emit");
-    let keys = write_key_material("sign_emit");
+    let keys = write_key_material("sign_emit", &record);
     let signed = PathBuf::from(std::env::var(TEST_TEMPDIR).expect("TEST_TMPDIR is not set"))
         .join("sign_emit.signed");
 
@@ -367,7 +367,7 @@ fn test_sign_writes_the_output_file() {
 #[test]
 fn test_sign_prints_the_record_without_an_output_path() {
     let record = build_unsigned("sign_dump");
-    let keys = write_key_material("sign_dump");
+    let keys = write_key_material("sign_dump", &record);
 
     let args = sign_args(&record, &keys, None);
     let report = run(&args.iter().map(String::as_str).collect::<Vec<_>>());
@@ -386,7 +386,7 @@ fn sign_failing(record: &Path, keys: &[PathBuf; 4], extra: &[&str]) -> String {
 #[test]
 fn test_sign_rejects_a_bad_key_file() {
     let record = build_unsigned("sign_bad");
-    let mut keys = write_key_material("sign_bad");
+    let mut keys = write_key_material("sign_bad", &record);
     keys[0] = PathBuf::from(std::env::var(TEST_TEMPDIR).expect("TEST_TMPDIR is not set"))
         .join("sign_bad_short.pub");
     std::fs::write(&keys[0], [0u8; 8]).unwrap();
@@ -399,9 +399,28 @@ fn test_sign_rejects_a_bad_key_file() {
 }
 
 #[test]
+fn test_sign_refuses_to_emit_an_unverifiable_record() {
+    let record = build_unsigned("sign_unverifiable");
+    let keys = write_key_material("sign_unverifiable", &record);
+
+    // A well-formed signature over some other message: parsing succeeds, so
+    // only real verification can catch it.
+    let mut ec_signature = std::fs::read(&keys[2]).unwrap();
+    ec_signature[0] ^= 0x01;
+    std::fs::write(&keys[2], ec_signature).unwrap();
+
+    let stderr = sign_failing(&record, &keys, &[]);
+    assert!(
+        stderr.contains("Refusing to emit an unverifiable record"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("ECDSA-P256"), "{stderr}");
+}
+
+#[test]
 fn test_sign_rejects_an_unexpected_signing_authority() {
     let record = build_unsigned("sign_otp");
-    let keys = write_key_material("sign_otp");
+    let keys = write_key_material("sign_otp", &record);
 
     let stderr = sign_failing(
         &record,
