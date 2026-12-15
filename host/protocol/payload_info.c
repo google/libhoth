@@ -14,7 +14,10 @@
 
 #include "payload_info.h"
 
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 const struct image_descriptor* libhoth_find_image_descriptor(
     const uint8_t* image, size_t len) {
@@ -116,6 +119,8 @@ bool libhoth_payload_info_all(const uint8_t* image, size_t len,
   info_all->region_count = descr->region_count;
   info_all->image_size = descr->image_size;
   info_all->blob_size = descr->blob_size;
+  info_all->descriptor_offset = (uint32_t)((const uint8_t*)descr - image);
+  info_all->descriptor_area_size = descr->descriptor_area_size;
 
   for (uint8_t i = 0; i < count; i++) {
     const struct image_region* src = &descr->image_regions[i];
@@ -129,6 +134,261 @@ bool libhoth_payload_info_all(const uint8_t* image, size_t len,
   }
 
   return true;
+}
+
+static bool pread_exact(int fd, void* buf, size_t len, off_t offset) {
+  uint8_t* p = (uint8_t*)buf;
+  size_t remaining = len;
+  while (remaining > 0) {
+    ssize_t n = pread(fd, p, remaining, offset);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return false;
+    }
+    if (n == 0) {
+      return false;
+    }
+    p += (size_t)n;
+    offset += n;
+    remaining -= (size_t)n;
+  }
+  return true;
+}
+
+bool libhoth_payload_info_all_fd(int fd, size_t image_size,
+                                 struct payload_info_all* info_all) {
+  if (fd < 0 || info_all == NULL ||
+      image_size < sizeof(struct image_descriptor)) {
+    return false;
+  }
+
+  // Scan 64 KiB-aligned offsets in ascending order (matching
+  // libhoth_find_image_descriptor) and reject if multiple descriptors exist.
+  size_t found_offset = 0;
+  bool found = false;
+  uint32_t area_size = 0;
+  for (size_t off = 0; off + sizeof(struct image_descriptor) - 1 < image_size;
+       off += TITAN_IMAGE_DESCRIPTOR_ALIGNMENT) {
+    uint64_t magic = 0;
+    if (!pread_exact(fd, &magic, sizeof(magic), (off_t)off)) {
+      return false;
+    }
+    if (magic == TITAN_IMAGE_DESCRIPTOR_MAGIC) {
+      if (found) {
+        // Multiple descriptors in image.
+        return false;
+      }
+      struct image_descriptor hdr;
+      if (!pread_exact(fd, &hdr, sizeof(hdr), (off_t)off)) {
+        return false;
+      }
+      if (hdr.descriptor_area_size < sizeof(struct image_descriptor) ||
+          hdr.descriptor_area_size > image_size - off) {
+        return false;
+      }
+      found = true;
+      found_offset = off;
+      area_size = hdr.descriptor_area_size;
+    }
+  }
+  if (!found) {
+    return false;
+  }
+
+  uint8_t* area = (uint8_t*)malloc(area_size);
+  if (area == NULL) {
+    return false;
+  }
+  if (!pread_exact(fd, area, area_size, (off_t)found_offset)) {
+    free(area);
+    return false;
+  }
+  bool ok = libhoth_payload_info_all(area, area_size, info_all);
+  free(area);
+  if (!ok) {
+    return false;
+  }
+  info_all->descriptor_offset = (uint32_t)found_offset;
+  return true;
+}
+
+#define PAYLOAD_SECTOR_SIZE 4096u
+
+bool libhoth_payload_validate_layout(const struct payload_info_all* info_all,
+                                     size_t image_size) {
+  if (info_all == NULL || info_all->region_count == 0 ||
+      info_all->region_count > PAYLOAD_INFO_ALL_MAX_REGIONS) {
+    return false;
+  }
+  if (image_size == 0 || image_size > UINT32_MAX ||
+      (image_size % PAYLOAD_SECTOR_SIZE) != 0) {
+    return false;
+  }
+  if (info_all->image_size != (uint32_t)image_size) {
+    return false;
+  }
+  if ((info_all->descriptor_offset % TITAN_IMAGE_DESCRIPTOR_ALIGNMENT) != 0 ||
+      info_all->descriptor_area_size == 0 ||
+      info_all->descriptor_offset > info_all->image_size ||
+      info_all->descriptor_area_size >
+          info_all->image_size - info_all->descriptor_offset) {
+    return false;
+  }
+
+  uint32_t expected_offset = 0;
+  for (uint8_t i = 0; i < info_all->region_count; ++i) {
+    const struct payload_region_info* r = &info_all->regions[i];
+    if (r->region_offset != expected_offset) {
+      return false;
+    }
+    if (r->region_size == 0 || (r->region_size % PAYLOAD_SECTOR_SIZE) != 0) {
+      return false;
+    }
+    if (r->region_size > info_all->image_size - expected_offset) {
+      return false;
+    }
+    expected_offset += r->region_size;
+  }
+  return expected_offset == info_all->image_size;
+}
+
+static bool buffer_has_non_ff(const uint8_t* buf, size_t len) {
+  for (size_t i = 0; i < len; ++i) {
+    if (buf[i] != 0xFF) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool fd_range_has_non_ff(int fd, uint32_t offset, uint32_t len,
+                                bool* has_non_ff) {
+  uint8_t buf[65536];
+  uint32_t pos = offset;
+  uint32_t rem = len;
+  *has_non_ff = false;
+  while (rem > 0) {
+    size_t chunk = rem < sizeof(buf) ? rem : sizeof(buf);
+    if (!pread_exact(fd, buf, chunk, (off_t)pos)) {
+      return false;
+    }
+    if (buffer_has_non_ff(buf, chunk)) {
+      *has_non_ff = true;
+      return true;
+    }
+    pos += (uint32_t)chunk;
+    rem -= (uint32_t)chunk;
+  }
+  return true;
+}
+
+static bool append_merged_range(struct libhoth_payload_range* ranges,
+                                size_t max_ranges, size_t* num_ranges,
+                                uint32_t offset, uint32_t len) {
+  if (len == 0) {
+    return true;
+  }
+  if (*num_ranges > 0) {
+    struct libhoth_payload_range* prev = &ranges[*num_ranges - 1];
+    if (prev->offset + prev->len == offset) {
+      prev->len += len;
+      return true;
+    }
+  }
+  if (*num_ranges >= max_ranges) {
+    return false;
+  }
+  ranges[*num_ranges].offset = offset;
+  ranges[*num_ranges].len = len;
+  (*num_ranges)++;
+  return true;
+}
+
+// CR51 verification only hashes IMAGE_REGION_STATIC regions. Non-static regions
+// marked WRITE_PROTECTED (e.g. OpenBMC "empty" padding) are skipped when all
+// 0xFF, while non-static regions with non-0xFF payload data are still included
+// below.
+static const uint16_t kAlwaysEraseRegionAttrMask =
+    IMAGE_REGION_STATIC | IMAGE_REGION_OVERRIDE |
+    IMAGE_REGION_OVERRIDE_ON_TRANSITION;
+
+bool libhoth_payload_get_static_ranges(const uint8_t* image, size_t image_size,
+                                       const struct payload_info_all* info_all,
+                                       struct libhoth_payload_range* ranges_out,
+                                       size_t max_ranges,
+                                       size_t* num_ranges_out) {
+  if (image == NULL || ranges_out == NULL || num_ranges_out == NULL) {
+    return false;
+  }
+  if (!libhoth_payload_validate_layout(info_all, image_size)) {
+    return false;
+  }
+
+  size_t count = 0;
+  for (uint8_t i = 0; i < info_all->region_count; ++i) {
+    const struct payload_region_info* r = &info_all->regions[i];
+    bool include = (r->region_attributes & kAlwaysEraseRegionAttrMask) != 0;
+    if (!include) {
+      include = buffer_has_non_ff(image + r->region_offset, r->region_size);
+    }
+    if (include) {
+      if (!append_merged_range(ranges_out, max_ranges, &count, r->region_offset,
+                               r->region_size)) {
+        return false;
+      }
+    }
+  }
+  *num_ranges_out = count;
+  return count > 0;
+}
+
+bool libhoth_payload_get_static_ranges_fd(
+    int fd, size_t image_size, const struct payload_info_all* info_all,
+    struct libhoth_payload_range* ranges_out, size_t max_ranges,
+    size_t* num_ranges_out) {
+  if (fd < 0 || ranges_out == NULL || num_ranges_out == NULL) {
+    return false;
+  }
+  if (!libhoth_payload_validate_layout(info_all, image_size)) {
+    return false;
+  }
+
+  size_t count = 0;
+  for (uint8_t i = 0; i < info_all->region_count; ++i) {
+    const struct payload_region_info* r = &info_all->regions[i];
+    bool include = (r->region_attributes & kAlwaysEraseRegionAttrMask) != 0;
+    if (!include) {
+      if (!fd_range_has_non_ff(fd, r->region_offset, r->region_size,
+                               &include)) {
+        return false;
+      }
+    }
+    if (include) {
+      if (!append_merged_range(ranges_out, max_ranges, &count, r->region_offset,
+                               r->region_size)) {
+        return false;
+      }
+    }
+  }
+  *num_ranges_out = count;
+  return count > 0;
+}
+
+bool libhoth_payload_offset_in_ranges(
+    uint32_t offset, const struct libhoth_payload_range* ranges,
+    size_t num_ranges) {
+  if (ranges == NULL) {
+    return false;
+  }
+  for (size_t i = 0; i < num_ranges; ++i) {
+    if (offset >= ranges[i].offset &&
+        offset - ranges[i].offset < ranges[i].len) {
+      return true;
+    }
+  }
+  return false;
 }
 
 #define TITAN_IMAGE_DESCRIPTOR_MAX_MAJOR_VERSION 1

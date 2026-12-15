@@ -41,6 +41,12 @@ struct libhoth_device {
   libhoth_error (*release)(struct libhoth_device* dev);
   libhoth_error (*reconnect)(struct libhoth_device* dev);
 
+  // Optional transport-accelerated bulk payload write from an open read-only
+  // file descriptor (e.g. hothd's D-Bus SendPayload over /proc/<pid>/fd/<fd>).
+  // NULL when the transport only supports chunked host commands.
+  libhoth_error (*send_payload_fd)(struct libhoth_device* dev, int fd,
+                                   size_t image_size, uint32_t timeout_sec);
+
   void* user_ctx;
 };
 

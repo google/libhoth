@@ -23,6 +23,7 @@ extern "C" {
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "protocol/payload_status.h"
 #include "protocol/status.h"
 #include "transports/libhoth_device.h"
 
@@ -156,23 +157,108 @@ struct payload_update_activate_response_v1 {
   uint8_t pld_needs_reinitialization;
 } __attribute__((packed));
 
+struct payload_combined_status {
+  struct payload_status status;
+  struct payload_update_status update_status;
+};
+
 libhoth_error libhoth_payload_update(struct libhoth_device* dev, uint8_t* image,
                                      size_t len, bool skip_erase,
                                      bool binary_file);
 libhoth_error libhoth_payload_update_getstatus(
     struct libhoth_device* dev, struct payload_update_status* update_status);
+libhoth_error libhoth_payload_combined_status(
+    struct libhoth_device* dev, struct payload_combined_status* combined);
+libhoth_error libhoth_payload_update_get_size(struct libhoth_device* dev,
+                                              uint32_t* size_out);
 libhoth_error libhoth_payload_update_read_chunk(struct libhoth_device* dev,
                                                 int fd, size_t len,
                                                 size_t offset);
 libhoth_error libhoth_payload_update_erase(struct libhoth_device* dev,
                                            uint32_t offset, uint32_t len);
+libhoth_error libhoth_payload_update_erase_chunked(struct libhoth_device* dev,
+                                                   uint32_t offset,
+                                                   uint32_t len,
+                                                   uint32_t max_chunk_size);
+
+#define HOTH_RES_PAYLOAD_UPDATE_CONFIRM_NO_PENDING_PAYLOAD 0xD004
+
+#define LIBHOTH_PAYLOAD_ERASE_CHUNK_DEFAULT (2u * 1024u * 1024u)
+#define LIBHOTH_PAYLOAD_WRITE_CHUNK_DEFAULT 960u
+#define LIBHOTH_PAYLOAD_WRITE_ALIGN_DEFAULT 64u
+
+enum libhoth_payload_erase_mode {
+  LIBHOTH_PAYLOAD_ERASE_FULL = 0,
+  LIBHOTH_PAYLOAD_ERASE_STATIC = 1,
+  LIBHOTH_PAYLOAD_ERASE_SKIP = 2,
+};
+
+enum libhoth_payload_write_mode {
+  LIBHOTH_PAYLOAD_WRITE_BLIND = 0,
+  LIBHOTH_PAYLOAD_WRITE_SEND_PAYLOAD = 1,
+  LIBHOTH_PAYLOAD_WRITE_AUTO = 2,
+};
+
+enum libhoth_payload_verify_mode {
+  LIBHOTH_PAYLOAD_VERIFY_AUTO = 0,
+  LIBHOTH_PAYLOAD_VERIFY_DESCRIPTOR = 1,
+  LIBHOTH_PAYLOAD_VERIFY_FULL = 2,
+  LIBHOTH_PAYLOAD_VERIFY_NONE = 3,
+};
+
+struct libhoth_payload_stage_options {
+  enum libhoth_payload_erase_mode erase_mode;
+  enum libhoth_payload_write_mode write_mode;
+  enum libhoth_payload_verify_mode verify_mode;
+  uint32_t erase_chunk_size;
+  uint32_t write_chunk_size;
+  uint32_t write_align;
+  bool binary_file;
+};
+
+struct libhoth_payload_stage_stats {
+  uint64_t image_size;
+  uint64_t partition_size;
+  uint64_t erased_bytes;
+  uint64_t written_bytes;
+  uint64_t skipped_ff_bytes;
+  uint32_t erase_rpcs;
+  uint32_t write_rpcs;
+  uint32_t erase_blocks_64k;
+  uint32_t erase_sectors_4k;
+  uint32_t used_full_erase_fallback;
+  uint32_t used_send_payload_fast_path;
+  uint64_t plan_ms;
+  uint64_t erase_ms;
+  uint64_t write_ms;
+  uint64_t verify_ms;
+  uint64_t total_ms;
+};
+
+libhoth_error libhoth_payload_update_erase_static_fd(
+    struct libhoth_device* dev, int fd, size_t image_size,
+    uint32_t max_erase_chunk, struct libhoth_payload_stage_stats* stats_out);
+libhoth_error libhoth_payload_update_stage_fd(
+    struct libhoth_device* dev, int fd, size_t image_size,
+    const struct libhoth_payload_stage_options* options,
+    struct libhoth_payload_stage_stats* stats_out);
 libhoth_error libhoth_payload_update_activate(
     struct libhoth_device* dev, uint8_t half,
     uint8_t* pld_needs_reinitialization);
+libhoth_error libhoth_payload_update_activate_ex(
+    struct libhoth_device* dev, uint8_t half, bool make_persistent,
+    uint8_t* pld_needs_reinitialization);
+libhoth_error libhoth_payload_update_deactivate(
+    struct libhoth_device* dev, uint8_t* pld_needs_reinitialization);
 libhoth_error libhoth_payload_update_verify(struct libhoth_device* dev);
 libhoth_error libhoth_payload_update_verify_descriptor(
     struct libhoth_device* dev);
+libhoth_error libhoth_payload_update_verify_auto(struct libhoth_device* dev,
+                                                 bool* used_descriptor_only);
 libhoth_error libhoth_payload_update_confirm(struct libhoth_device* dev);
+libhoth_error libhoth_payload_update_confirm_ex(struct libhoth_device* dev,
+                                                uint64_t cookie,
+                                                bool ignore_no_pending);
 libhoth_error libhoth_payload_update_confirm_enable(struct libhoth_device* dev,
                                                     bool enable,
                                                     uint32_t timeout_seconds);

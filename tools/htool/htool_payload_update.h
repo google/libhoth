@@ -24,10 +24,12 @@ extern "C" {
 
 struct htool_invocation;
 int htool_payload_update(const struct htool_invocation* inv);
+int htool_payload_stage(const struct htool_invocation* inv);
 int htool_payload_read(const struct htool_invocation* inv);
 int htool_payload_update_getstatus(const struct htool_invocation* inv);
 int htool_payload_erase(const struct htool_invocation* inv);
 int htool_payload_activate(const struct htool_invocation* inv);
+int htool_payload_deactivate(const struct htool_invocation* inv);
 int htool_payload_update_verify(const struct htool_invocation* inv);
 int htool_payload_update_confirm(const struct htool_invocation* inv);
 int htool_payload_update_confirm_get_staged_timeout(

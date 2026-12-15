@@ -78,26 +78,44 @@ const char* libhoth_payload_validation_state_string(uint8_t s) {
 
 const char* libhoth_payload_validation_failure_reason_string(uint8_t r) {
   switch (r) {
-    case 0:
+    case PAYLOAD_VALIDATION_SUCCESS:
       return "Success";
-    case 1:
+    case PAYLOAD_VALIDATION_ERROR_RUNTIME_FAILURE:
       return "Runtime Failure";
-    case 2:
+    case PAYLOAD_VALIDATION_ERROR_UNSUPPORTED_DESCRIPTOR:
       return "Unsupported Descriptor";
-    case 3:
+    case PAYLOAD_VALIDATION_ERROR_INVALID_DESCRIPTOR:
       return "Invalid Descriptor";
-    case 4:
+    case PAYLOAD_VALIDATION_ERROR_INVALID_IMAGE_FAMILY:
       return "Invalid Image Family";
-    case 5:
+    case PAYLOAD_VALIDATION_ERROR_IMAGE_TYPE_DISALLOWED:
       return "Image Type Disallowed";
-    case 6:
+    case PAYLOAD_VALIDATION_ERROR_DENYLISTED_VERSION:
       return "Denylisted Version";
-    case 7:
+    case PAYLOAD_VALIDATION_ERROR_UNTRUSTED_KEY:
       return "Untrusted Key";
-    case 8:
+    case PAYLOAD_VALIDATION_ERROR_INVALID_SIGNATURE:
       return "Invalid Signature";
-    case 9:
+    case PAYLOAD_VALIDATION_ERROR_INVALID_HASH:
       return "Invalid Hash";
+    case PAYLOAD_VALIDATION_PENDING:
+      return "Validation Pending";
+    case PAYLOAD_VALIDATION_ERROR_INVALID_SESSION_ID:
+      return "Invalid Session ID";
+    case PAYLOAD_VALIDATION_ERROR_FINGERPRINT_NOT_FOUND:
+      return "Fingerprint Not Found";
+    case PAYLOAD_VALIDATION_ERROR_UNSUPPORTED_FINGERPRINT_HASH_TYPE:
+      return "Unsupported Fingerprint Hash Type";
+    case PAYLOAD_VALIDATION_ERROR_MISSING_BOOT_HASH:
+      return "Missing Boot Hash";
+    case PAYLOAD_VALIDATION_ERROR_UNEXPECTED_SKIP_BOOT_VALIDATION_REGION:
+      return "Unexpected Skip Boot Validation Region";
+    case PAYLOAD_VALIDATION_ERROR_MULTIPLE_DESCRIPTORS_FOUND:
+      return "Multiple Descriptors Found";
+    case PAYLOAD_VALIDATION_ERROR_UNSIGNED_INTEGRITY_NOT_SUPPORTED:
+      return "Unsigned Integrity Not Supported";
+    case PAYLOAD_VALIDATION_ERROR_KEY_ROT_NO_MATCHING_KEY_OR_HASH_FOUND:
+      return "Key Rotation No Matching Key or Hash Found";
     default:
       return "(unknown payload_validation_failure_reason)";
   }

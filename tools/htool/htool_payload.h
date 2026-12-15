@@ -25,6 +25,7 @@ extern "C" {
 #endif
 
 int htool_payload_status(const struct htool_invocation* inv);
+int htool_payload_size(const struct htool_invocation* inv);
 int htool_payload_info(const struct htool_invocation* inv);
 int htool_payload_info_all(const struct htool_invocation* inv);
 int htool_payload_info_nonstatic(const struct htool_invocation* inv);
