@@ -571,7 +571,7 @@ impl From<ChipEraseTime> for Nanoseconds {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum ChipEraseTimeUnit {
     _16ms = 0b00,
     _256ms = 0b01,
@@ -581,7 +581,7 @@ pub enum ChipEraseTimeUnit {
 
 impl ChipEraseTimeUnit {
     pub const fn from_bits(bits: u8) -> Self {
-        match bits & 0b1 {
+        match bits & 0b11 {
             0b00 => Self::_16ms,
             0b01 => Self::_256ms,
             0b10 => Self::_4s,
@@ -681,7 +681,7 @@ pub struct DurationEnumA {
     __: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum DurationEnumAUnit {
     _128ns = 0b00,
     _1us = 0b01,
@@ -691,7 +691,7 @@ pub enum DurationEnumAUnit {
 
 impl DurationEnumAUnit {
     pub const fn from_bits(bits: u8) -> Self {
-        match bits & 0b1 {
+        match bits & 0b11 {
             0b00 => Self::_128ns,
             0b01 => Self::_1us,
             0b10 => Self::_8us,
@@ -2307,5 +2307,27 @@ mod test {
         assert!(table.table.word1.erase_type_3_support());
         assert_eq!(table.table.word2.erase_type_1_instr(), 0x21);
         assert_eq!(table.table.word2.erase_type_3_instr(), 0xdc);
+    }
+
+    #[test]
+    fn chip_erase_time_unit_from_bits() {
+        assert_eq!(ChipEraseTimeUnit::from_bits(0x00), ChipEraseTimeUnit::_16ms);
+        assert_eq!(
+            ChipEraseTimeUnit::from_bits(0x01),
+            ChipEraseTimeUnit::_256ms
+        );
+        assert_eq!(ChipEraseTimeUnit::from_bits(0x02), ChipEraseTimeUnit::_4s);
+        assert_eq!(ChipEraseTimeUnit::from_bits(0x03), ChipEraseTimeUnit::_64s);
+    }
+
+    #[test]
+    fn duration_enum_a_unit_from_bits() {
+        assert_eq!(
+            DurationEnumAUnit::from_bits(0x00),
+            DurationEnumAUnit::_128ns
+        );
+        assert_eq!(DurationEnumAUnit::from_bits(0x01), DurationEnumAUnit::_1us);
+        assert_eq!(DurationEnumAUnit::from_bits(0x02), DurationEnumAUnit::_8us);
+        assert_eq!(DurationEnumAUnit::from_bits(0x03), DurationEnumAUnit::_64us);
     }
 }
