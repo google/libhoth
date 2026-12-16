@@ -120,6 +120,40 @@ cc_test(
 )
 
 cc_test(
+    name = "libhoth_usb_test",
+    srcs = ["libhoth_usb_test.cc"],
+    linkopts = [
+        "-Wl,--wrap=libusb_get_device_list",
+        "-Wl,--wrap=libusb_free_device_list",
+        "-Wl,--wrap=libusb_get_bus_number",
+        "-Wl,--wrap=libusb_get_port_numbers",
+        "-Wl,--wrap=libusb_get_device_descriptor",
+        "-Wl,--wrap=libusb_ref_device",
+        "-Wl,--wrap=libusb_unref_device",
+        "-Wl,--wrap=libusb_get_active_config_descriptor",
+        "-Wl,--wrap=libusb_free_config_descriptor",
+        "-Wl,--wrap=libusb_open",
+        "-Wl,--wrap=libusb_claim_interface",
+        "-Wl,--wrap=libusb_release_interface",
+        "-Wl,--wrap=libusb_close",
+        "-Wl,--wrap=libhoth_get_monotonic_ms",
+        "-Wl,--wrap=usleep",
+    ],
+    linkstatic = True,
+    target_compatible_with = _LINUX_ONLY,
+    deps = [
+        ":libhoth_device",
+        ":libhoth_usb",
+        ":libhoth_usb_device",
+        "//host/protocol:libhoth_status",
+        "//host/protocol:util",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@libusb",
+    ],
+)
+
+cc_test(
     name = "libhoth_spi_test",
     srcs = ["libhoth_spi_test.cc"],
     linkopts = ["-Wl,--wrap=ioctl"],

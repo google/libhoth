@@ -15,12 +15,15 @@
 #include "transports/libhoth_usb.h"
 
 #include <libusb.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "libhoth_device.h"
 #include "libhoth_usb.h"
+#include "protocol/status.h"
 #include "protocol/util.h"
 #include "transports/libhoth_device.h"
 #include "transports/libhoth_usb_device.h"
@@ -140,12 +143,14 @@ static libhoth_error libhoth_usb_reconnect(struct libhoth_device* dev) {
     return usb_err_libusb(LIBUSB_ERROR_INVALID_PARAM);
   }
   libusb_context* usb_ctx = usb_dev->ctx;
+  struct libhoth_usb_loc saved_loc = usb_dev->loc;
   uint64_t timeout_us = usb_dev->claim_timeout_us;
 
   uint64_t start_time_ms = libhoth_get_monotonic_ms();
+  libhoth_error last_err = HOTH_SUCCESS;
   while (1) {
     libusb_device* new_libusb_dev = NULL;
-    int ret = libhoth_usb_get_device(usb_ctx, &usb_dev->loc, &new_libusb_dev);
+    int ret = libhoth_usb_get_device(usb_ctx, &saved_loc, &new_libusb_dev);
     if (ret == 0) {
       struct libhoth_usb_device_init_options opts;
       opts.usb_ctx = usb_ctx;
@@ -158,17 +163,36 @@ static libhoth_error libhoth_usb_reconnect(struct libhoth_device* dev) {
 
       libhoth_error err = libhoth_usb_device_open(&opts, dev);
       libusb_unref_device(new_libusb_dev);
-      return err;
+      if (err == HOTH_SUCCESS) {
+        return HOTH_SUCCESS;
+      }
+      // Reset usb_dev so partial state (loc, info, driver_data) from the failed
+      // open does not pollute the next retry or a subsequent close.
+      memset(usb_dev, 0, sizeof(*usb_dev));
+      usb_dev->ctx = usb_ctx;
+      usb_dev->loc = saved_loc;
+      usb_dev->claim_timeout_us = timeout_us;
+      last_err = err;
+    } else {
+      last_err = wrap_usb_err(ret);
     }
 
     uint64_t current_time_ms = libhoth_get_monotonic_ms();
     if (current_time_ms - start_time_ms >= (60 * 1000)) {
       // 60s timeout
-      fprintf(
-          stderr,
-          "libhoth_usb_open timed out while reconnecting (error: %d (%s))\n",
-          ret, libusb_strerror(ret));
-      return usb_err_libusb(ret);
+      if (LIBHOTH_ERR_GET_SPACE(last_err) == HOTH_HOST_SPACE_LIBUSB) {
+        int last_code = (int32_t)LIBHOTH_ERR_GET_CODE(last_err);
+        fprintf(
+            stderr,
+            "libhoth_usb_open timed out while reconnecting (error: %d (%s))\n",
+            last_code, libusb_strerror(last_code));
+      } else {
+        fprintf(stderr,
+                "libhoth_usb_open timed out while reconnecting (error: "
+                "0x%016llx)\n",
+                (unsigned long long)last_err);
+      }
+      return last_err;
     }
 
     // 100ms delay

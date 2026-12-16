@@ -28,7 +28,7 @@ extern "C" {
 #define LIBHOTH_MAILBOX_SIZE 1024
 // Maximum host command buffer size supported by any target (e.g. OpenTitan).
 #define LIBHOTH_MAX_MAILBOX_SIZE 6144
-#define LIBHOTH_REBOOT_DELAY_MS 1000
+#define LIBHOTH_REBOOT_DELAY_MS 2000
 
 struct libhoth_device {
   libhoth_error (*send)(struct libhoth_device* dev, const void* request,
