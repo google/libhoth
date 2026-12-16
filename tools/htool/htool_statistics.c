@@ -27,7 +27,7 @@
 #define STATISTIC_OFFSET(field) \
   (offsetof(struct hoth_response_statistics, field) / sizeof(uint32_t))
 
-const char* FirmwareUpdateErrorToString(uint16_t reason) {
+static const char* FirmwareUpdateErrorToString(uint16_t reason) {
   switch (reason) {
     case FIRMWARE_UPDATE_SUCCESS:
       return "SUCCESS";
@@ -84,7 +84,7 @@ const char* FirmwareUpdateErrorToString(uint16_t reason) {
   }
 }
 
-const char* PayloadUpdateErrorToString(uint16_t reason) {
+static const char* PayloadUpdateErrorToString(uint16_t reason) {
   switch (reason) {
     case PAYLOAD_UPDATE_SUCCESS:
       return "SUCCESS";

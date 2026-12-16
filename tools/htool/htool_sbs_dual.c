@@ -8,7 +8,7 @@
 #include "htool_target_control.h"
 #include "tools/common/htool_cmd.h"
 
-const char* sbs_dual_status_str(uint16_t status);
+static const char* sbs_dual_status_str(uint16_t status);
 
 static int sbs_dual_perform_action(enum hoth_target_control_action action) {
   struct hoth_response_target_control response;
@@ -34,7 +34,7 @@ static int sbs_dual_get_status(void) {
   return 0;
 }
 
-const char* sbs_dual_status_str(uint16_t status) {
+static const char* sbs_dual_status_str(uint16_t status) {
   switch (status) {
     case HOTH_TARGET_CONTROL_SBS_MUX_DUAL_TARGET_CONNECTED_TO_SPI_FLASH_0:
       return "Target connected to spi flash 0";
