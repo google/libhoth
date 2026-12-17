@@ -482,24 +482,12 @@ pub(crate) fn rsa_pkcs1_der<const N: usize>(e: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// Test P-256 public key (SPKI PEM).
-    const P256_SPKI_PEM: &str = "-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBYAk4OZX3K0yh4j6950NlUpCQlwZ
-M97unt4Q7HG36ecljO7J3mFVWaraKzXTjM7oGqPNkKpVQg7CIcHZ6MRsaA==
------END PUBLIC KEY-----
-";
+    /// Generated test public keys, shared with the CLI tests.
+    const P256_SPKI_PEM: &str = include_str!("../testdata/keys/p256.pem");
 
-    /// Test SLH-DSA-SHA2-128s public key, as raw PEM and
-    /// as SPKI PEM (the same key).
-    const SLHDSA_RAW_PEM: &str = "-----BEGIN RAW:SPHINCS+_SHA2_128s_simple PUBLIC KEY-----
-szRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS88M=
------END RAW:SPHINCS+_SHA2_128s_simple PUBLIC KEY-----
-";
-    const SLHDSA_SPKI_PEM: &str = "-----BEGIN PUBLIC KEY-----
-MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
-88M=
------END PUBLIC KEY-----
-";
+    /// The same SLH-DSA-SHA2-128s public key, as raw PEM and as SPKI PEM.
+    const SLHDSA_RAW_PEM: &str = include_str!("../testdata/keys/slhdsa128s.raw.pem");
+    const SLHDSA_SPKI_PEM: &str = include_str!("../testdata/keys/slhdsa128s.pem");
 
     /// Wraps a PKCS#1 key in an SPKI envelope with a dummy AlgorithmIdentifier.
     fn rsa_spki_der(pkcs1: &[u8]) -> Vec<u8> {
@@ -567,7 +555,7 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
 
         // A real SPKI PEM: x starts 0x0580 24e0 (see the DER dump of the same key).
         let (x, _) = parse_p256_public_key(P256_SPKI_PEM.as_bytes()).unwrap();
-        assert_eq!(x[..4], [0x05, 0x80, 0x24, 0xe0]);
+        assert_eq!(x[..4], [0x07, 0xf9, 0xfa, 0x50]);
 
         // Trailing bytes after an otherwise valid SPKI DER are rejected.
         let mut spki_with_trailer = decode_pem(P256_SPKI_PEM.as_bytes()).unwrap();
@@ -612,7 +600,7 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
         let from_raw_pem = parse_slhdsa128s_public_key(SLHDSA_RAW_PEM.as_bytes()).unwrap();
         let from_spki_pem = parse_slhdsa128s_public_key(SLHDSA_SPKI_PEM.as_bytes()).unwrap();
         assert_eq!(from_raw_pem, from_spki_pem);
-        assert_eq!(from_raw_pem[..3], [0xb3, 0x34, 0x42]);
+        assert_eq!(from_raw_pem[..3], [0x5a, 0x7c, 0x1a]);
         assert_eq!(
             parse_slhdsa128s_public_key(&from_raw_pem).unwrap(),
             from_raw_pem

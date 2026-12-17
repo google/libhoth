@@ -149,18 +149,9 @@ fn test_build_rejects_a_bad_config() {
     assert!(stderr.contains("Failed to parse JSON config"), "{stderr}");
 }
 
-/// Test P-256 public key (SPKI PEM).
-const P256_SPKI_PEM: &str = "-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBYAk4OZX3K0yh4j6950NlUpCQlwZ
-M97unt4Q7HG36ecljO7J3mFVWaraKzXTjM7oGqPNkKpVQg7CIcHZ6MRsaA==
------END PUBLIC KEY-----
-";
-
-/// Test SLH-DSA-SHA2-128s public key (raw PEM).
-const SLHDSA_RAW_PEM: &str = "-----BEGIN RAW:SPHINCS+_SHA2_128s_simple PUBLIC KEY-----
-szRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS88M=
------END RAW:SPHINCS+_SHA2_128s_simple PUBLIC KEY-----
-";
+/// Generated test public keys, shared with the `tlvtool` unit tests.
+const P256_SPKI_PEM: &str = include_str!("../testdata/keys/p256.pem");
+const SLHDSA_RAW_PEM: &str = include_str!("../testdata/keys/slhdsa128s.raw.pem");
 
 /// Writes the two real public keys to scratch and returns `(ec, pq)` paths.
 fn write_public_keys(prefix: &str) -> (PathBuf, PathBuf) {
@@ -257,7 +248,7 @@ fn test_build_requires_allow_test_keys_for_a_test_domain() {
 /// python3 -c "import base64,hashlib,sys; der=base64.b64decode(...);
 ///     pt=der[-65:]; print(hashlib.sha256(pt[1:33][::-1] + pt[33:][::-1]).hexdigest())"
 /// ```
-const P256_SPKI_PEM_FP: &str = "605c317e50b00ec81716fd23f56651302a1d890676b7e0161026d5543ccbb24e";
+const P256_SPKI_PEM_FP: &str = "346a799be214c6e02ab65d86f2249b8ab249f1e68d8b4f789cda01fe797d9cb8";
 
 #[test]
 fn test_build_checks_an_expected_fingerprint() {
