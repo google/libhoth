@@ -22,7 +22,7 @@
 //!
 //! # Byte order
 //!
-//! `crypto.proto` stores P-256 coordinates and scalars **little-endian** on
+//! `crypto.proto` stores EC coordinates and scalars **little-endian** on
 //! the wire, so their parsers return big-endian DER bytes and convert once in
 //! [`le_bytes`] / [`le_words`]. RSA moduli stay **big-endian** to match the
 //! V1 payload `ImageDescriptor` bytes that firmware fingerprints on flash.
@@ -37,8 +37,11 @@ use anyhow::ensure;
 use base64::Engine as _;
 use crypto_tlv::HybridP256MlDsa44PublicMaterial;
 use crypto_tlv::HybridP256SlhDsaPublicMaterial;
+use crypto_tlv::HybridP384MlDsa44PublicMaterial;
+use crypto_tlv::HybridP384SlhDsaPublicMaterial;
 use crypto_tlv::MlDsa44PublicMaterial;
 use crypto_tlv::P256PublicMaterial;
+use crypto_tlv::P384PublicMaterial;
 use crypto_tlv::Rsa2048PublicMaterial;
 use crypto_tlv::Rsa3072PublicMaterial;
 use crypto_tlv::Rsa4096PublicMaterial;
@@ -396,12 +399,21 @@ pub enum Algorithm {
     HybridP256Slhdsa,
     Mldsa,
     HybridP256Mldsa,
+    P384,
+    HybridP384Slhdsa,
+    HybridP384Mldsa,
 }
 
 impl Algorithm {
     /// Whether keys of this algorithm are supplied as an EC part and a PQ part.
     pub fn is_hybrid(self) -> bool {
-        matches!(self, Self::HybridP256Slhdsa | Self::HybridP256Mldsa)
+        matches!(
+            self,
+            Self::HybridP256Slhdsa
+                | Self::HybridP256Mldsa
+                | Self::HybridP384Slhdsa
+                | Self::HybridP384Mldsa
+        )
     }
 }
 
@@ -423,11 +435,20 @@ pub enum KeyMaterial {
     HybridP256Slhdsa(HybridP256SlhDsaPublicMaterial),
     Mldsa(MlDsa44PublicMaterial),
     HybridP256Mldsa(HybridP256MlDsa44PublicMaterial),
+    P384(P384PublicMaterial),
+    HybridP384Slhdsa(HybridP384SlhDsaPublicMaterial),
+    HybridP384Mldsa(HybridP384MlDsa44PublicMaterial),
 }
 
 /// Builds the little-endian P-256 coordinates of `key`.
 fn p256_words(key: &[u8]) -> Result<([u32; 8], [u32; 8])> {
     let (x, y) = parse_p256_public_key(key)?;
+    Ok((le_words(&x), le_words(&y)))
+}
+
+/// Builds the little-endian P-384 coordinates of `key`.
+fn p384_words(key: &[u8]) -> Result<([u32; 12], [u32; 12])> {
+    let (x, y) = parse_p384_public_key(key)?;
     Ok((le_words(&x), le_words(&y)))
 }
 
@@ -485,6 +506,26 @@ impl KeyMaterial {
                     mldsa: parse_mldsa44_public_key(pq.unwrap())?,
                 })
             }
+            Algorithm::P384 => {
+                let (x, y) = p384_words(key)?;
+                Self::P384(P384PublicMaterial { x, y })
+            }
+            Algorithm::HybridP384Slhdsa => {
+                let (x, y) = p384_words(key)?;
+                Self::HybridP384Slhdsa(HybridP384SlhDsaPublicMaterial {
+                    x,
+                    y,
+                    slhdsa: slhdsa_words(pq.unwrap())?,
+                })
+            }
+            Algorithm::HybridP384Mldsa => {
+                let (x, y) = p384_words(key)?;
+                Self::HybridP384Mldsa(HybridP384MlDsa44PublicMaterial {
+                    x,
+                    y,
+                    mldsa: parse_mldsa44_public_key(pq.unwrap())?,
+                })
+            }
         })
     }
 
@@ -499,6 +540,9 @@ impl KeyMaterial {
             Self::HybridP256Slhdsa(m) => m.fingerprint_sha256(),
             Self::Mldsa(m) => m.fingerprint_sha256(),
             Self::HybridP256Mldsa(m) => m.fingerprint_sha256(),
+            Self::P384(m) => m.fingerprint_sha256(),
+            Self::HybridP384Slhdsa(m) => m.fingerprint_sha256(),
+            Self::HybridP384Mldsa(m) => m.fingerprint_sha256(),
         }
     }
 }
@@ -526,6 +570,7 @@ mod tests {
     /// Generated test public keys, shared with the CLI tests.
     const P256_SPKI_PEM: &str = include_str!("../testdata/keys/p256.pem");
     const P384_SPKI_PEM: &str = include_str!("../testdata/keys/p384.pem");
+    const MLDSA44_SPKI_PEM: &str = include_str!("../testdata/keys/mldsa44.pem");
 
     /// The same SLH-DSA-SHA2-128s public key, as raw PEM and as SPKI PEM.
     const SLHDSA_RAW_PEM: &str = include_str!("../testdata/keys/slhdsa128s.raw.pem");
@@ -844,6 +889,40 @@ mod tests {
                 mldsa: pq,
             }
             .fingerprint_sha256()
+        );
+    }
+
+    /// Expected fingerprints are SHA2-256 over the little-endian `x || y`
+    /// (then the ML-DSA-44 key bytes for the hybrid), computed independently.
+    #[test]
+    fn test_p384_fingerprint_goldens() {
+        let fingerprint = |algorithm, bytes| {
+            to_hex(
+                &KeyMaterial::parse(algorithm, bytes)
+                    .unwrap()
+                    .fingerprint_sha256(),
+            )
+        };
+        let ec = P384_SPKI_PEM.as_bytes();
+        assert_eq!(
+            fingerprint(Algorithm::P384, KeyBytes::Single(ec)),
+            "3edcc20f3fd178a47c33309250a8fb8c6385c2d1da004c521f6b768489860178"
+        );
+        let pq = MLDSA44_SPKI_PEM.as_bytes();
+        assert_eq!(
+            fingerprint(Algorithm::HybridP384Mldsa, KeyBytes::Hybrid { ec, pq }),
+            "f9d4d9a2e3020b3b7b797a1a31d982702189ee6168868109346a38d90723b68f"
+        );
+
+        // A P-256 key is not a P-384 key.
+        let p256 = P256_SPKI_PEM.as_bytes();
+        assert!(KeyMaterial::parse(Algorithm::P384, KeyBytes::Single(p256)).is_err());
+        assert!(
+            KeyMaterial::parse(
+                Algorithm::HybridP384Mldsa,
+                KeyBytes::Hybrid { ec: p256, pq }
+            )
+            .is_err()
         );
     }
 

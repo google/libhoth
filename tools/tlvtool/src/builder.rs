@@ -247,6 +247,9 @@ impl Fingerprint {
             Algorithm::HybridP256Slhdsa => fp.hybrid_p256_slhdsa_mut().set_sha2_256(digest),
             Algorithm::Mldsa => fp.mldsa_mut().set_sha2_256(digest),
             Algorithm::HybridP256Mldsa => fp.hybrid_p256_mldsa_mut().set_sha2_256(digest),
+            Algorithm::P384 => fp.p384_mut().set_sha2_256(digest),
+            Algorithm::HybridP384Slhdsa => fp.hybrid_p384_slhdsa_mut().set_sha2_256(digest),
+            Algorithm::HybridP384Mldsa => fp.hybrid_p384_mldsa_mut().set_sha2_256(digest),
         }
         fp
     }
@@ -622,6 +625,7 @@ mod tests {
     /// Every `KeyFingerprint` arm, with filler key bytes its parser accepts.
     fn all_algorithms() -> Vec<(Algorithm, Vec<u8>, Vec<u8>)> {
         let ec: Vec<u8> = (0u8..64).collect();
+        let ec384: Vec<u8> = (0u8..96).collect();
         let slh = vec![0x11u8; 32];
         let mldsa = vec![0x22u8; 1312];
         let rsa = |n: usize| match n {
@@ -635,9 +639,12 @@ mod tests {
             (Algorithm::Rsa2048, rsa(256), vec![]),
             (Algorithm::Rsa3072, rsa(384), vec![]),
             (Algorithm::Rsa4096, rsa(512), vec![]),
-            (Algorithm::HybridP256Slhdsa, ec.clone(), slh),
+            (Algorithm::HybridP256Slhdsa, ec.clone(), slh.clone()),
             (Algorithm::Mldsa, mldsa.clone(), vec![]),
-            (Algorithm::HybridP256Mldsa, ec, mldsa),
+            (Algorithm::HybridP256Mldsa, ec, mldsa.clone()),
+            (Algorithm::P384, ec384.clone(), vec![]),
+            (Algorithm::HybridP384Slhdsa, ec384.clone(), slh),
+            (Algorithm::HybridP384Mldsa, ec384, mldsa),
         ]
     }
 
@@ -662,9 +669,9 @@ mod tests {
             K::HybridP256Slhdsa(_) => Algorithm::HybridP256Slhdsa,
             K::Mldsa(_) => Algorithm::Mldsa,
             K::HybridP256Mldsa(_) => Algorithm::HybridP256Mldsa,
-            K::P384(_) | K::HybridP384Slhdsa(_) | K::HybridP384Mldsa(_) => {
-                panic!("tlvtool does not build P-384 fingerprints yet")
-            }
+            K::P384(_) => Algorithm::P384,
+            K::HybridP384Slhdsa(_) => Algorithm::HybridP384Slhdsa,
+            K::HybridP384Mldsa(_) => Algorithm::HybridP384Mldsa,
         }
     }
 
