@@ -657,14 +657,14 @@ pub struct ProhibitedOpsDuringEraseSuspend {
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct Interval64us {
     #[bits(4)]
-    pub counts_64ms: u8,
+    pub counts_64us: u8,
     #[bits(4)]
     __: u8,
 }
 
 impl From<Interval64us> for Nanoseconds {
     fn from(value: Interval64us) -> Self {
-        (value.counts_64ms() as u64) * Nanoseconds::from_millis(64)
+        ((value.counts_64us() as u64) + 1) * Nanoseconds::from_micros(64)
     }
 }
 
@@ -1948,14 +1948,14 @@ mod test {
             erase_and_program_restrictions_are_sufficient: true,
         },
         program_resume_suspend_interval: Interval64us {
-            counts_64ms: 1,
+            counts_64us: 1,
         },
         suspend_in_progress_program_max_latency: DurationEnumA {
             count: 19,
             units: _1us,
         },
         erase_resume_suspend_interval: Interval64us {
-            counts_64ms: 7,
+            counts_64us: 7,
         },
         suspend_in_progress_erase_max_latency: DurationEnumA {
             count: 19,
@@ -2410,5 +2410,22 @@ mod test {
         assert_eq!(DurationEnumAUnit::from_bits(0x01), DurationEnumAUnit::_1us);
         assert_eq!(DurationEnumAUnit::from_bits(0x02), DurationEnumAUnit::_8us);
         assert_eq!(DurationEnumAUnit::from_bits(0x03), DurationEnumAUnit::_64us);
+    }
+
+    #[test]
+    fn interval_64us_to_nanoseconds() {
+        use mutask_types::time::Duration;
+        assert_eq!(
+            Nanoseconds::from(Interval64us::new().with_counts_64us(0)),
+            Duration::from_micros(64)
+        );
+        assert_eq!(
+            Nanoseconds::from(Interval64us::new().with_counts_64us(12)),
+            Duration::from_micros(832)
+        );
+        assert_eq!(
+            Nanoseconds::from(Interval64us::new().with_counts_64us(15)),
+            Duration::from_micros(1_024)
+        );
     }
 }
