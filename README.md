@@ -67,6 +67,7 @@ Available subcommands: (append --help to subcommand for details)
   usb list - List all RoTs connected via USB.
   reboot - Reboot the RoT.
   show firmware_version - Get the version of the RoT firmware.
+  show app_version - Get the running RW application firmware version and product family.
   show chipinfo - Return details about this specific RoT chip.
   spi read - Read from SPI flash into a file
   spi update - Write a file to SPI flash (erase + program).

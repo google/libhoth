@@ -128,6 +128,27 @@ static int command_get_version(const struct htool_invocation* inv) {
   return 0;
 }
 
+static int command_show_app_version(const struct htool_invocation* inv) {
+  (void)inv;
+  struct libhoth_device* dev = htool_libhoth_device();
+  if (!dev) {
+    return -1;
+  }
+
+  struct hoth_response_get_app_version response = {0};
+  libhoth_error err = libhoth_get_app_version(dev, &response);
+  if (err != HOTH_SUCCESS) {
+    htool_report_error("get_app_version", err);
+    return -1;
+  }
+  printf("variant: %" PRIu32 "\n", response.variant);
+  printf("epoch: %" PRIu32 "\n", response.epoch);
+  printf("major: %" PRIu32 "\n", response.major);
+  printf("minor: %" PRIu32 "\n", response.minor);
+  printf("timestamp: %" PRIu64 "\n", response.timestamp);
+  return 0;
+}
+
 static int command_show_chipinfo(const struct htool_invocation* inv) {
   struct libhoth_device* dev = htool_libhoth_device();
   if (!dev) {
@@ -1133,6 +1154,13 @@ static const struct htool_cmd CMDS[] = {
         .desc = "Get the version of the RoT firmware.",
         .params = (const struct htool_param[]){{}},
         .func = command_get_version,
+    },
+    {
+        .verbs = (const char*[]){"show", "app_version", NULL},
+        .desc = "Get the running RW application firmware version and product "
+                "family.",
+        .params = (const struct htool_param[]){{}},
+        .func = command_show_app_version,
     },
     {
         .verbs = (const char*[]){"show", "chipinfo", NULL},
