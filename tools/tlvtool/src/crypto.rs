@@ -114,22 +114,23 @@ fn raw_or_pem<T>(data: &[u8], parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
     parse(data).or_else(|| decode_pem(data).as_deref().and_then(parse))
 }
 
-/// Reverses a big-endian 256-bit integer into the little-endian byte order
-/// `crypto.proto` mandates for P-256 coordinates and scalars.
-pub fn le_bytes(be: &[u8; 32]) -> [u8; 32] {
+/// Reverses a big-endian `N`-byte integer into the little-endian byte order
+/// `crypto.proto` mandates for EC coordinates and scalars.
+pub fn le_bytes<const N: usize>(be: &[u8; N]) -> [u8; N] {
     let mut le = *be;
     le.reverse();
     le
 }
 
-/// Packs a big-endian 256-bit integer into little-endian `[u32; 8]`
+/// Packs a big-endian `N`-byte integer into little-endian `[u32; W]`
 /// (`word[0]` holds the least significant 32 bits).
-pub fn le_words(be: &[u8; 32]) -> [u32; 8] {
+pub fn le_words<const N: usize, const W: usize>(be: &[u8; N]) -> [u32; W] {
     words_of(&le_bytes(be))
 }
 
-/// Views 32 bytes as the eight native TLV words they occupy, in memory order.
-fn words_of(bytes: &[u8; 32]) -> [u32; 8] {
+/// Views `N` bytes as the `W` native TLV words they occupy, in memory order.
+fn words_of<const N: usize, const W: usize>(bytes: &[u8; N]) -> [u32; W] {
+    const { assert!(N == 4 * W, "N must be exactly 4 * W bytes") };
     core::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()))
 }
 
@@ -190,21 +191,25 @@ fn der_unsigned(value: &[u8]) -> &[u8] {
 // P-256 Public Key & Signature Parsing
 // -----------------------------------------------------------------------------
 
-/// Splits a 64-byte `a || b` buffer into its two 32-byte halves.
-fn split_halves(data: &[u8; 64]) -> ([u8; 32], [u8; 32]) {
-    let (a, b) = data.split_at(32);
+/// Splits a `2 * N`-byte `a || b` buffer into its two `N`-byte halves.
+fn split_halves<const N: usize, const M: usize>(data: &[u8; M]) -> ([u8; N], [u8; N]) {
+    const { assert!(M == 2 * N, "M must be exactly 2 * N bytes") };
+    let (a, b) = data.split_at(N);
     (a.try_into().unwrap(), b.try_into().unwrap())
 }
 
-/// Extracts an uncompressed SEC1 P-256 point (`0x04 || X || Y`) from a bare
-/// 65-byte point or a DER X.509 `SubjectPublicKeyInfo` with the P-256
-/// `AlgorithmIdentifier`.
-fn uncompressed_point(data: &[u8]) -> Option<([u8; 32], [u8; 32])> {
-    let raw = if data.len() == P256_PUBLIC_KEY_LEN + 1 {
+/// Extracts an uncompressed SEC1 point (`0x04 || X || Y`) with `N`-byte
+/// coordinates from a bare point or a DER X.509 `SubjectPublicKeyInfo` whose
+/// `AlgorithmIdentifier` contents equal `algorithm_id`.
+fn uncompressed_point<const N: usize>(
+    data: &[u8],
+    algorithm_id: &[u8],
+) -> Option<([u8; N], [u8; N])> {
+    let raw = if data.len() == 2 * N + 1 {
         data
     } else {
         let (alg_id, key) = spki_parts(data)?;
-        if alg_id != P256_SPKI_ALGORITHM_ID {
+        if alg_id != algorithm_id {
             return None;
         }
         key
@@ -212,8 +217,11 @@ fn uncompressed_point(data: &[u8]) -> Option<([u8; 32], [u8; 32])> {
     let [0x04, rest @ ..] = raw else {
         return None;
     };
-    let point: &[u8; P256_PUBLIC_KEY_LEN] = rest.try_into().ok()?;
-    Some(split_halves(point))
+    if rest.len() != 2 * N {
+        return None;
+    }
+    let (x, y) = rest.split_at(N);
+    Some((x.try_into().ok()?, y.try_into().ok()?))
 }
 
 /// Parses a P-256 public key into its big-endian `(x, y)` coordinates.
@@ -223,7 +231,8 @@ pub fn parse_p256_public_key(data: &[u8]) -> Result<([u8; 32], [u8; 32])> {
         return Ok(split_halves(xy));
     }
     // A bare SEC1 point, binary DER/SPKI wrapping one, or PEM of either.
-    raw_or_pem(data, uncompressed_point).context("Unrecognized P-256 public key encoding")
+    raw_or_pem(data, |d| uncompressed_point(d, &P256_SPKI_ALGORITHM_ID))
+        .context("Unrecognized P-256 public key encoding")
 }
 
 /// Parses a P-256 signature into its big-endian `(r, s)` scalars.
@@ -234,22 +243,23 @@ pub fn parse_p256_signature(data: &[u8]) -> Result<([u8; 32], [u8; 32])> {
     parse_der_signature(data).context("Expected 64-byte raw or DER P-256 signature")
 }
 
-/// Parses a DER `SEQUENCE { INTEGER r, INTEGER s }` ECDSA signature.
-fn parse_der_signature(data: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+/// Parses a DER `SEQUENCE { INTEGER r, INTEGER s }` ECDSA signature with
+/// `N`-byte scalars.
+fn parse_der_signature<const N: usize>(data: &[u8]) -> Option<([u8; N], [u8; N])> {
     let seq = der_expect(data, &mut 0, DER_SEQUENCE)?;
     let mut pos = 0;
-    let r = pad_to_32(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
-    let s = pad_to_32(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
+    let r = left_pad(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
+    let s = left_pad(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
     Some((r, s))
 }
 
-/// Left-pads a big-endian integer of at most 32 bytes to exactly 32.
-fn pad_to_32(bytes: &[u8]) -> Option<[u8; 32]> {
-    if bytes.len() > 32 {
+/// Left-pads a big-endian integer of at most `N` bytes to exactly `N`.
+fn left_pad<const N: usize>(bytes: &[u8]) -> Option<[u8; N]> {
+    if bytes.len() > N {
         return None;
     }
-    let mut out = [0u8; 32];
-    out[32 - bytes.len()..].copy_from_slice(bytes);
+    let mut out = [0u8; N];
+    out[N - bytes.len()..].copy_from_slice(bytes);
     Some(out)
 }
 
@@ -533,12 +543,35 @@ mod tests {
     #[test]
     fn test_le_words_packs_least_significant_word_first() {
         let be: [u8; 32] = core::array::from_fn(|i| i as u8);
-        let words = le_words(&be);
+        let words: [u32; 8] = le_words(&be);
         // The least significant 32 bits of the integer are its last four BE bytes.
         assert_eq!(words[0], 0x1c1d_1e1f);
         assert_eq!(words[7], 0x0001_0203);
         // Round-trips through the byte form used on the SIGC wire.
         assert_eq!(words_of(&le_bytes(&be)), words);
+
+        // 48-byte (P-384) integers pack into twelve words the same way.
+        let be: [u8; 48] = core::array::from_fn(|i| i as u8);
+        let words: [u32; 12] = le_words(&be);
+        assert_eq!(words[0], 0x2c2d_2e2f);
+        assert_eq!(words[11], 0x0001_0203);
+    }
+
+    #[test]
+    fn test_der_signature_left_pads_to_scalar_size() {
+        // SEQUENCE { INTEGER 0x01, INTEGER 0x00ff } (the 0x00 is DER sign padding).
+        let der = [0x30, 0x07, 0x02, 0x01, 0x01, 0x02, 0x02, 0x00, 0xff];
+        let (r, s) = parse_der_signature::<48>(&der).unwrap();
+        assert_eq!(r[..47], [0u8; 47]);
+        assert_eq!(r[47], 0x01);
+        assert_eq!(s[..47], [0u8; 47]);
+        assert_eq!(s[47], 0xff);
+        // A 33-byte scalar fits a 48-byte field but not a 32-byte one.
+        let mut long = vec![0x30, 0x26, 0x02, 0x21];
+        long.extend_from_slice(&[0x7f; 33]);
+        long.extend_from_slice(&[0x02, 0x01, 0x01]);
+        assert!(parse_der_signature::<32>(&long).is_none());
+        assert!(parse_der_signature::<48>(&long).is_some());
     }
 
     #[test]
