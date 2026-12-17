@@ -19,7 +19,10 @@ rust_test(
     srcs = ["cli_test.rs"],
     data = ["//tools/tlvtool"],
     edition = "2024",
-    deps = ["@rules_rust//tools/runfiles"],
+    deps = [
+        "//tools/tlvtool:test_signer",
+        "@rules_rust//tools/runfiles",
+    ],
 )
 
 # Golden tests for the `inspect` report. Update them with:
@@ -32,6 +35,7 @@ rust_test(
     deps = [
         "//shared/golden",
         "//shared/openprot/proto:crypto_rust_proto",
+        "//tools/tlvtool:test_signer",
         "//tools/tlvtool:tlvtool_lib",
     ],
 )
