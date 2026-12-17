@@ -66,6 +66,12 @@ pub const P256_PUBLIC_KEY_LEN: usize = 64;
 /// Length of a raw P-256 signature (`r || s`), in bytes.
 pub const P256_SIGNATURE_LEN: usize = 64;
 
+/// Length of a raw P-384 public key (`x || y`), in bytes.
+pub const P384_PUBLIC_KEY_LEN: usize = 96;
+
+/// Length of a raw P-384 signature (`r || s`), in bytes.
+pub const P384_SIGNATURE_LEN: usize = 96;
+
 /// Length of an SLH-DSA-SHA2-128s public key (`PK.seed || PK.root`), in bytes.
 pub const SLHDSA128S_PUBLIC_KEY_LEN: usize = 32;
 
@@ -77,6 +83,12 @@ const RSA_PUBLIC_EXPONENT_F4: [u8; 3] = [0x01, 0x00, 0x01];
 const P256_SPKI_ALGORITHM_ID: [u8; 19] = [
     0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // 1.2.840.10045.2.1
     0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // 1.2.840.10045.3.1.7
+];
+
+/// DER `AlgorithmIdentifier` contents for ECDSA P-384 (`id-ecPublicKey`, `secp384r1`).
+const P384_SPKI_ALGORITHM_ID: [u8; 16] = [
+    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // 1.2.840.10045.2.1
+    0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, // 1.3.132.0.34
 ];
 
 // -----------------------------------------------------------------------------
@@ -188,7 +200,7 @@ fn der_unsigned(value: &[u8]) -> &[u8] {
 }
 
 // -----------------------------------------------------------------------------
-// P-256 Public Key & Signature Parsing
+// ECDSA (P-256 / P-384) Public Key & Signature Parsing
 // -----------------------------------------------------------------------------
 
 /// Splits a `2 * N`-byte `a || b` buffer into its two `N`-byte halves.
@@ -241,6 +253,25 @@ pub fn parse_p256_signature(data: &[u8]) -> Result<([u8; 32], [u8; 32])> {
         return Ok(split_halves(rs));
     }
     parse_der_signature(data).context("Expected 64-byte raw or DER P-256 signature")
+}
+
+/// Parses a P-384 public key into its big-endian `(x, y)` coordinates.
+pub fn parse_p384_public_key(data: &[u8]) -> Result<([u8; 48], [u8; 48])> {
+    // Bare `X || Y`, with no SEC1 point prefix.
+    if let Ok(xy) = <&[u8; P384_PUBLIC_KEY_LEN]>::try_from(data) {
+        return Ok(split_halves(xy));
+    }
+    // A bare SEC1 point, binary DER/SPKI wrapping one, or PEM of either.
+    raw_or_pem(data, |d| uncompressed_point(d, &P384_SPKI_ALGORITHM_ID))
+        .context("Unrecognized P-384 public key encoding")
+}
+
+/// Parses a P-384 signature into its big-endian `(r, s)` scalars.
+pub fn parse_p384_signature(data: &[u8]) -> Result<([u8; 48], [u8; 48])> {
+    if let Ok(rs) = <&[u8; P384_SIGNATURE_LEN]>::try_from(data) {
+        return Ok(split_halves(rs));
+    }
+    parse_der_signature(data).context("Expected 96-byte raw or DER P-384 signature")
 }
 
 /// Parses a DER `SEQUENCE { INTEGER r, INTEGER s }` ECDSA signature with
@@ -494,6 +525,7 @@ mod tests {
 
     /// Generated test public keys, shared with the CLI tests.
     const P256_SPKI_PEM: &str = include_str!("../testdata/keys/p256.pem");
+    const P384_SPKI_PEM: &str = include_str!("../testdata/keys/p384.pem");
 
     /// The same SLH-DSA-SHA2-128s public key, as raw PEM and as SPKI PEM.
     const SLHDSA_RAW_PEM: &str = include_str!("../testdata/keys/slhdsa128s.raw.pem");
@@ -608,7 +640,40 @@ mod tests {
         wrong_curve.extend_from_slice(&raw_65);
         assert!(parse_p256_public_key(&wrong_curve).is_err());
 
+        // A P-384 key is rejected, as PEM and as a 96-byte raw key.
+        assert!(parse_p256_public_key(P384_SPKI_PEM.as_bytes()).is_err());
+        assert!(parse_p256_public_key(&[0x11u8; P384_PUBLIC_KEY_LEN]).is_err());
+
         assert!(parse_p256_public_key(&[0u8; 8]).is_err());
+    }
+
+    #[test]
+    fn test_p384_key_parsing() {
+        let mut raw_96 = vec![0x11u8; 48];
+        raw_96.extend_from_slice(&[0x22u8; 48]);
+        let (x, y) = parse_p384_public_key(&raw_96).unwrap();
+        assert_eq!(x, [0x11u8; 48]);
+        assert_eq!(y, [0x22u8; 48]);
+
+        let mut raw_97 = vec![0x04u8];
+        raw_97.extend_from_slice(&raw_96);
+        assert_eq!(parse_p384_public_key(&raw_97).unwrap(), (x, y));
+
+        // A real SPKI PEM: x starts 0x31e7 ff3e (see the DER dump of the same key).
+        let (x, _) = parse_p384_public_key(P384_SPKI_PEM.as_bytes()).unwrap();
+        assert_eq!(x[..4], [0x31, 0xe7, 0xff, 0x3e]);
+
+        // Trailing bytes after an otherwise valid SPKI DER are rejected.
+        let mut spki_with_trailer = decode_pem(P384_SPKI_PEM.as_bytes()).unwrap();
+        spki_with_trailer.push(0x00);
+        assert!(parse_p384_public_key(&spki_with_trailer).is_err());
+
+        // A P-256 key is rejected, as PEM and as a 64-byte raw key.
+        assert!(parse_p384_public_key(P256_SPKI_PEM.as_bytes()).is_err());
+        assert!(parse_p384_public_key(&raw_96[..P256_PUBLIC_KEY_LEN]).is_err());
+
+        assert!(parse_p384_public_key(&raw_96[..95]).is_err());
+        assert!(parse_p384_public_key(&[0u8; 8]).is_err());
     }
 
     #[test]
@@ -688,6 +753,32 @@ mod tests {
         padded.extend_from_slice(&[0xff; 32]);
         padded.extend_from_slice(&[0x02, 0x01, 0x02]);
         assert_eq!(parse_p256_signature(&padded).unwrap().0, [0xff; 32]);
+    }
+
+    #[test]
+    fn test_p384_signature_parsing() {
+        let mut raw_sig = vec![0x33u8; 48];
+        raw_sig.extend_from_slice(&[0x44u8; 48]);
+        let (r, s) = parse_p384_signature(&raw_sig).unwrap();
+        assert_eq!(r, [0x33u8; 48]);
+        assert_eq!(s, [0x44u8; 48]);
+
+        // DER INTEGERs are left-padded to 48 bytes, and a sign pad is dropped.
+        let mut der = vec![0x30, 0x36, 0x02, 0x31, 0x00];
+        der.extend_from_slice(&[0xff; 48]);
+        der.extend_from_slice(&[0x02, 0x01, 0x02]);
+        let (r, s) = parse_p384_signature(&der).unwrap();
+        assert_eq!(r, [0xff; 48]);
+        assert_eq!(s[..47], [0u8; 47]);
+        assert_eq!(s[47], 0x02);
+
+        // A 49-byte scalar does not fit.
+        let mut long = vec![0x30, 0x36, 0x02, 0x31];
+        long.extend_from_slice(&[0x7f; 49]);
+        long.extend_from_slice(&[0x02, 0x01, 0x01]);
+        assert!(parse_p384_signature(&long).is_err());
+
+        assert!(parse_p384_signature(&raw_sig[..P256_SIGNATURE_LEN]).is_err());
     }
 
     #[test]
