@@ -557,11 +557,11 @@ impl From<ByteProgramTimeUnit> for Nanoseconds {
 #[bitfield(u8)]
 #[derive(PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 pub struct ChipEraseTime {
-    #[bits(4)]
+    #[bits(5)]
     pub count: u8,
     #[bits(2)]
     pub units: ChipEraseTimeUnit,
-    #[bits(2)]
+    #[bits(1)]
     __: u8,
 }
 
@@ -1931,7 +1931,7 @@ mod test {
         },
         chip_erase_time: ChipEraseTime {
             count: 9,
-            units: _16ms,
+            units: _4s,
         },
     },
     word12: BasicFlashWord12 {
@@ -2318,6 +2318,87 @@ mod test {
         );
         assert_eq!(ChipEraseTimeUnit::from_bits(0x02), ChipEraseTimeUnit::_4s);
         assert_eq!(ChipEraseTimeUnit::from_bits(0x03), ChipEraseTimeUnit::_64s);
+    }
+
+    #[test]
+    fn chip_erase_time_to_nanoseconds() {
+        use mutask_types::time::Duration;
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(5)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b10))
+            ),
+            Duration::from_secs(24)
+        );
+
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(0)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b11))
+            ),
+            Duration::from_secs(64)
+        );
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(31)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b11))
+            ),
+            Duration::from_secs(2048)
+        );
+
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(0)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b10))
+            ),
+            Duration::from_secs(4)
+        );
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(31)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b10))
+            ),
+            Duration::from_secs(128)
+        );
+
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(0)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b01))
+            ),
+            Duration::from_millis(256)
+        );
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(31)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b01))
+            ),
+            Duration::from_millis(8192)
+        );
+
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(0)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b00))
+            ),
+            Duration::from_millis(16)
+        );
+        assert_eq!(
+            Nanoseconds::from(
+                ChipEraseTime::new()
+                    .with_count(31)
+                    .with_units(ChipEraseTimeUnit::from_bits(0b00))
+            ),
+            Duration::from_millis(512)
+        );
     }
 
     #[test]
