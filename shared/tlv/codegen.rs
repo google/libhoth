@@ -882,10 +882,10 @@ fn has_floats<'a>(
         if field.r#type() == Type::Message || field.r#type() == Type::Group {
             let type_name_raw = field.type_name().to_str().unwrap_or("");
             let type_name = type_name_raw.strip_prefix('.').unwrap_or(type_name_raw);
-            if let Some(child_desc) = find_message_descriptor(desc_set, type_name) {
-                if has_floats(child_desc, desc_set, visited) {
-                    return true;
-                }
+            if let Some(child_desc) = find_message_descriptor(desc_set, type_name)
+                && has_floats(child_desc, desc_set, visited)
+            {
+                return true;
             }
         }
     }
@@ -1002,15 +1002,15 @@ fn matches_path(full_path: &str, target: &str) -> bool {
     if full_path == target {
         return true;
     }
-    if let Some(stripped) = full_path.strip_suffix(target) {
-        if stripped.ends_with('/') || stripped.ends_with('\\') {
-            return true;
-        }
+    if let Some(stripped) = full_path.strip_suffix(target)
+        && (stripped.ends_with('/') || stripped.ends_with('\\'))
+    {
+        return true;
     }
-    if let Some(stripped) = target.strip_suffix(full_path) {
-        if stripped.ends_with('/') || stripped.ends_with('\\') {
-            return true;
-        }
+    if let Some(stripped) = target.strip_suffix(full_path)
+        && (stripped.ends_with('/') || stripped.ends_with('\\'))
+    {
+        return true;
     }
     false
 }

@@ -8,12 +8,12 @@ cc_library(
     deps = [
         "//host/protocol:host_cmd",
         "//host/protocol/test:libhoth_device_mock",
+        "//host/transports:libhoth_device",
         "//tools/common:htool_cmd",
         "//tools/htool:host_commands",
         "//tools/htool:htool_header",
         "//tools/htool:htool_security_v2",
         "//tools/htool:htool_security_version",
-        "//host/transports:libhoth_device",
         "@googletest//:gtest",
     ],
 )
