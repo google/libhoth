@@ -21,6 +21,12 @@ use crypto_tlv::HybridP256MlDsa44PublicMaterial;
 use crypto_tlv::HybridP256SlhDsaFingerprintDigest;
 use crypto_tlv::HybridP256SlhDsaFingerprintExt;
 use crypto_tlv::HybridP256SlhDsaPublicMaterial;
+use crypto_tlv::HybridP384MlDsa44FingerprintDigest;
+use crypto_tlv::HybridP384MlDsa44FingerprintExt;
+use crypto_tlv::HybridP384MlDsa44PublicMaterial;
+use crypto_tlv::HybridP384SlhDsaFingerprintDigest;
+use crypto_tlv::HybridP384SlhDsaFingerprintExt;
+use crypto_tlv::HybridP384SlhDsaPublicMaterial;
 use crypto_tlv::KeyDomain;
 use crypto_tlv::KeyFingerprint;
 use crypto_tlv::KeyFingerprintExt;
@@ -31,6 +37,9 @@ use crypto_tlv::MlDsa44PublicMaterial;
 use crypto_tlv::P256FingerprintDigest;
 use crypto_tlv::P256FingerprintExt;
 use crypto_tlv::P256PublicMaterial;
+use crypto_tlv::P384FingerprintDigest;
+use crypto_tlv::P384FingerprintExt;
+use crypto_tlv::P384PublicMaterial;
 use crypto_tlv::PublicKey;
 use crypto_tlv::PublicKeyExt;
 use crypto_tlv::PublicKeyKeyMaterial;
@@ -102,6 +111,29 @@ impl FingerprintableKey for HybridP256SlhDsaPublicMaterial {
     }
 }
 
+impl FingerprintableKey for P384PublicMaterial {
+    fn update_hasher(&self, hasher: &mut Sha256) {
+        hasher.update(self.x.as_bytes());
+        hasher.update(self.y.as_bytes());
+    }
+}
+
+impl FingerprintableKey for HybridP384MlDsa44PublicMaterial {
+    fn update_hasher(&self, hasher: &mut Sha256) {
+        hasher.update(self.x.as_bytes());
+        hasher.update(self.y.as_bytes());
+        hasher.update(&self.mldsa);
+    }
+}
+
+impl FingerprintableKey for HybridP384SlhDsaPublicMaterial {
+    fn update_hasher(&self, hasher: &mut Sha256) {
+        hasher.update(self.x.as_bytes());
+        hasher.update(self.y.as_bytes());
+        hasher.update(self.slhdsa.as_bytes());
+    }
+}
+
 impl FingerprintableKey for Rsa2048PublicMaterial {
     fn update_hasher(&self, hasher: &mut Sha256) {
         hasher.update(&self.modulus);
@@ -131,6 +163,9 @@ impl<'a> FingerprintableKey for PublicKeyKeyMaterial<'a> {
             PublicKeyKeyMaterial::Rsa2048(item) => item.data.update_hasher(hasher),
             PublicKeyKeyMaterial::Rsa3072(item) => item.data.update_hasher(hasher),
             PublicKeyKeyMaterial::Rsa4096(item) => item.data.update_hasher(hasher),
+            PublicKeyKeyMaterial::P384(item) => item.data.update_hasher(hasher),
+            PublicKeyKeyMaterial::HybridP384Slhdsa(item) => item.data.update_hasher(hasher),
+            PublicKeyKeyMaterial::HybridP384Mldsa(item) => item.data.update_hasher(hasher),
         }
     }
 }
@@ -201,6 +236,18 @@ pub fn verify_key_matches_fingerprint(
         (PublicKeyKeyMaterial::Rsa4096(pk), KeyFingerprintKeyType::Rsa4096(fp)) => {
             matches!(fp.digest(), Some(Rsa4096FingerprintDigest::Sha2256(d)) if constant_time_eq_32(&pk.data.fingerprint_sha256(), &d.data.data))
         }
+        (PublicKeyKeyMaterial::P384(pk), KeyFingerprintKeyType::P384(fp)) => {
+            matches!(fp.digest(), Some(P384FingerprintDigest::Sha2256(d)) if constant_time_eq_32(&pk.data.fingerprint_sha256(), &d.data.data))
+        }
+        (PublicKeyKeyMaterial::HybridP384Mldsa(pk), KeyFingerprintKeyType::HybridP384Mldsa(fp)) => {
+            matches!(fp.digest(), Some(HybridP384MlDsa44FingerprintDigest::Sha2256(d)) if constant_time_eq_32(&pk.data.fingerprint_sha256(), &d.data.data))
+        }
+        (
+            PublicKeyKeyMaterial::HybridP384Slhdsa(pk),
+            KeyFingerprintKeyType::HybridP384Slhdsa(fp),
+        ) => {
+            matches!(fp.digest(), Some(HybridP384SlhDsaFingerprintDigest::Sha2256(d)) if constant_time_eq_32(&pk.data.fingerprint_sha256(), &d.data.data))
+        }
         _ => false,
     }
 }
@@ -233,8 +280,11 @@ mod tests {
     use super::*;
     use crypto_tlv::HybridP256MlDsa44Fingerprint;
     use crypto_tlv::HybridP256SlhDsaFingerprint;
+    use crypto_tlv::HybridP384MlDsa44Fingerprint;
+    use crypto_tlv::HybridP384SlhDsaFingerprint;
     use crypto_tlv::MlDsa44Fingerprint;
     use crypto_tlv::P256Fingerprint;
+    use crypto_tlv::P384Fingerprint;
     use crypto_tlv::Rsa3072Fingerprint;
     use crypto_tlv::SlhDsaFingerprint;
     use openprot_tlv::TlvBuilder;
@@ -284,6 +334,43 @@ mod tests {
         exp_h_slhdsa.update(hybrid_slhdsa.y.as_bytes());
         exp_h_slhdsa.update(hybrid_slhdsa.slhdsa.as_bytes());
         assert_eq!(hybrid_slhdsa.fingerprint_sha256(), exp_h_slhdsa.finalize());
+
+        let p384 = P384PublicMaterial {
+            x: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            y: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+        };
+        let mut exp_p384 = Sha256::new();
+        exp_p384.update(p384.x.as_bytes());
+        exp_p384.update(p384.y.as_bytes());
+        assert_eq!(p384.fingerprint_sha256(), exp_p384.finalize());
+
+        let hybrid_p384_mldsa = HybridP384MlDsa44PublicMaterial {
+            x: [0x11; 12],
+            y: [0x22; 12],
+            mldsa: [0x33; 1312],
+        };
+        let mut exp_h384_mldsa = Sha256::new();
+        exp_h384_mldsa.update(hybrid_p384_mldsa.x.as_bytes());
+        exp_h384_mldsa.update(hybrid_p384_mldsa.y.as_bytes());
+        exp_h384_mldsa.update(&hybrid_p384_mldsa.mldsa);
+        assert_eq!(
+            hybrid_p384_mldsa.fingerprint_sha256(),
+            exp_h384_mldsa.finalize()
+        );
+
+        let hybrid_p384_slhdsa = HybridP384SlhDsaPublicMaterial {
+            x: [0x11; 12],
+            y: [0x22; 12],
+            slhdsa: [0x33; 8],
+        };
+        let mut exp_h384_slhdsa = Sha256::new();
+        exp_h384_slhdsa.update(hybrid_p384_slhdsa.x.as_bytes());
+        exp_h384_slhdsa.update(hybrid_p384_slhdsa.y.as_bytes());
+        exp_h384_slhdsa.update(hybrid_p384_slhdsa.slhdsa.as_bytes());
+        assert_eq!(
+            hybrid_p384_slhdsa.fingerprint_sha256(),
+            exp_h384_slhdsa.finalize()
+        );
 
         let rsa3072 = Rsa3072PublicMaterial {
             modulus: [0x77; 384],
@@ -579,6 +666,183 @@ mod tests {
             .next()
             .unwrap();
         assert!(!verify_public_key_matches_fingerprint(&pk_item, &p256_fp));
+    }
+
+    #[test]
+    fn test_verify_p384() {
+        let p384_mat = P384PublicMaterial {
+            x: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            y: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+        };
+        let expected = p384_mat.fingerprint_sha256();
+
+        let mut kf_words = [0u32; 64];
+        let (kf, mut builder) = TlvBuilder::new::<KeyFingerprint>(&mut kf_words).unwrap();
+        kf.key_domain = KeyDomain::ROTR;
+        builder
+            .add_in::<P384Fingerprint, _>(|_fp, b| {
+                let d = b.add::<Sha2_256Digest>()?;
+                d.data = expected;
+                Ok(())
+            })
+            .unwrap();
+        let kf_bytes = builder.finish().into_bytes(&kf_words).unwrap();
+        let fp_item = TlvData::overlay_bytes(kf_bytes)
+            .unwrap()
+            .iter::<KeyFingerprint>()
+            .next()
+            .unwrap();
+
+        let mut pk_words = [0u32; 64];
+        let (pk, mut pk_b) = TlvBuilder::new::<PublicKey>(&mut pk_words).unwrap();
+        pk.key_domain = KeyDomain::ROTR;
+        *pk_b.add::<P384PublicMaterial>().unwrap() = p384_mat;
+        let pk_bytes = pk_b.finish().into_bytes(&pk_words).unwrap();
+        let pk_item = TlvData::overlay_bytes(pk_bytes)
+            .unwrap()
+            .iter::<PublicKey>()
+            .next()
+            .unwrap();
+
+        assert!(verify_public_key_matches_fingerprint(&pk_item, &fp_item));
+        assert!(!verify_key_matches_fingerprint(
+            &pk_item.key_material().unwrap(),
+            KeyDomain::AUTHZ_CMD,
+            &fp_item
+        ));
+
+        // The same digest tagged as a P256 fingerprint must be rejected.
+        let mut p256_words = [0u32; 64];
+        let (p256_kf, mut p256_b) = TlvBuilder::new::<KeyFingerprint>(&mut p256_words).unwrap();
+        p256_kf.key_domain = KeyDomain::ROTR;
+        p256_b
+            .add_in::<P256Fingerprint, _>(|_fp, b| {
+                let d = b.add::<Sha2_256Digest>()?;
+                d.data = expected;
+                Ok(())
+            })
+            .unwrap();
+        let p256_bytes = p256_b.finish().into_bytes(&p256_words).unwrap();
+        let p256_fp = TlvData::overlay_bytes(p256_bytes)
+            .unwrap()
+            .iter::<KeyFingerprint>()
+            .next()
+            .unwrap();
+        assert!(!verify_public_key_matches_fingerprint(&pk_item, &p256_fp));
+    }
+
+    #[test]
+    fn test_verify_hybrid_p384_mldsa() {
+        let mat = HybridP384MlDsa44PublicMaterial {
+            x: [0x12; 12],
+            y: [0x34; 12],
+            mldsa: [0x56; 1312],
+        };
+        let expected = mat.fingerprint_sha256();
+
+        let mut kf_words = [0u32; 64];
+        let (kf, mut builder) = TlvBuilder::new::<KeyFingerprint>(&mut kf_words).unwrap();
+        kf.key_domain = KeyDomain::ROTR;
+        builder
+            .add_in::<HybridP384MlDsa44Fingerprint, _>(|_fp, b| {
+                let d = b.add::<Sha2_256Digest>()?;
+                d.data = expected;
+                Ok(())
+            })
+            .unwrap();
+        let kf_bytes = builder.finish().into_bytes(&kf_words).unwrap();
+        let fp_item = TlvData::overlay_bytes(kf_bytes)
+            .unwrap()
+            .iter::<KeyFingerprint>()
+            .next()
+            .unwrap();
+
+        let mut pk_words = [0u32; 512];
+        let (pk, mut pk_b) = TlvBuilder::new::<PublicKey>(&mut pk_words).unwrap();
+        pk.key_domain = KeyDomain::ROTR;
+        *pk_b.add::<HybridP384MlDsa44PublicMaterial>().unwrap() = mat;
+        let pk_bytes = pk_b.finish().into_bytes(&pk_words).unwrap();
+        let pk_item = TlvData::overlay_bytes(pk_bytes)
+            .unwrap()
+            .iter::<PublicKey>()
+            .next()
+            .unwrap();
+
+        assert!(verify_public_key_matches_fingerprint(&pk_item, &fp_item));
+
+        // Tampered key fails
+        let mut tampered = mat;
+        tampered.x[11] ^= 0xff;
+        let mut pk_words2 = [0u32; 512];
+        let (pk2, mut pk_b2) = TlvBuilder::new::<PublicKey>(&mut pk_words2).unwrap();
+        pk2.key_domain = KeyDomain::ROTR;
+        *pk_b2.add::<HybridP384MlDsa44PublicMaterial>().unwrap() = tampered;
+        let pk_bytes2 = pk_b2.finish().into_bytes(&pk_words2).unwrap();
+        let pk_item2 = TlvData::overlay_bytes(pk_bytes2)
+            .unwrap()
+            .iter::<PublicKey>()
+            .next()
+            .unwrap();
+        assert!(!verify_public_key_matches_fingerprint(&pk_item2, &fp_item));
+
+        // A P256 hybrid fingerprint with the same digest must be rejected.
+        let mut p256_words = [0u32; 64];
+        let (p256_kf, mut p256_b) = TlvBuilder::new::<KeyFingerprint>(&mut p256_words).unwrap();
+        p256_kf.key_domain = KeyDomain::ROTR;
+        p256_b
+            .add_in::<HybridP256MlDsa44Fingerprint, _>(|_fp, b| {
+                let d = b.add::<Sha2_256Digest>()?;
+                d.data = expected;
+                Ok(())
+            })
+            .unwrap();
+        let p256_bytes = p256_b.finish().into_bytes(&p256_words).unwrap();
+        let p256_fp = TlvData::overlay_bytes(p256_bytes)
+            .unwrap()
+            .iter::<KeyFingerprint>()
+            .next()
+            .unwrap();
+        assert!(!verify_public_key_matches_fingerprint(&pk_item, &p256_fp));
+    }
+
+    #[test]
+    fn test_verify_hybrid_p384_slhdsa() {
+        let mat = HybridP384SlhDsaPublicMaterial {
+            x: [0x11; 12],
+            y: [0x22; 12],
+            slhdsa: [0x33; 8],
+        };
+        let expected = mat.fingerprint_sha256();
+
+        let mut kf_words = [0u32; 64];
+        let (kf, mut builder) = TlvBuilder::new::<KeyFingerprint>(&mut kf_words).unwrap();
+        kf.key_domain = KeyDomain::PAYLOAD_DEV;
+        builder
+            .add_in::<HybridP384SlhDsaFingerprint, _>(|_fp, b| {
+                let d = b.add::<Sha2_256Digest>()?;
+                d.data = expected;
+                Ok(())
+            })
+            .unwrap();
+        let kf_bytes = builder.finish().into_bytes(&kf_words).unwrap();
+        let fp_item = TlvData::overlay_bytes(kf_bytes)
+            .unwrap()
+            .iter::<KeyFingerprint>()
+            .next()
+            .unwrap();
+
+        let mut pk_words = [0u32; 64];
+        let (pk, mut pk_b) = TlvBuilder::new::<PublicKey>(&mut pk_words).unwrap();
+        pk.key_domain = KeyDomain::PAYLOAD_DEV;
+        *pk_b.add::<HybridP384SlhDsaPublicMaterial>().unwrap() = mat;
+        let pk_bytes = pk_b.finish().into_bytes(&pk_words).unwrap();
+        let pk_item = TlvData::overlay_bytes(pk_bytes)
+            .unwrap()
+            .iter::<PublicKey>()
+            .next()
+            .unwrap();
+
+        assert!(verify_public_key_matches_fingerprint(&pk_item, &fp_item));
     }
 
     #[test]

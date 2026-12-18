@@ -323,6 +323,85 @@ impl ::openprot_tlv::TlvObject for HybridP256MlDsa44PublicMaterial {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(C)]
+pub struct P384PublicMaterial {
+    pub x: [u32; 12],
+    pub y: [u32; 12],
+}
+const _: () = {
+    assert!(::core::mem::offset_of!(P384PublicMaterial, x) == 0usize);
+    assert!(::core::mem::offset_of!(P384PublicMaterial, y) == 48usize);
+    assert!(::core::mem::align_of::<P384PublicMaterial>() <= 4);
+    assert!(::core::mem::size_of::<P384PublicMaterial>() == 96usize);
+};
+impl ::core::default::Default for P384PublicMaterial {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for P384PublicMaterial {
+    type Extension = [u8];
+    const TAG: u32 = u32::from_le_bytes(*b"P384");
+    fn make_ext<'a>(header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::unpad(header, extra)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
+pub struct HybridP384SlhDsaPublicMaterial {
+    pub x: [u32; 12],
+    pub y: [u32; 12],
+    pub slhdsa: [u32; 8],
+}
+const _: () = {
+    assert!(::core::mem::offset_of!(HybridP384SlhDsaPublicMaterial, x) == 0usize);
+    assert!(::core::mem::offset_of!(HybridP384SlhDsaPublicMaterial, y) == 48usize);
+    assert!(::core::mem::offset_of!(HybridP384SlhDsaPublicMaterial, slhdsa) == 96usize);
+    assert!(::core::mem::align_of::<HybridP384SlhDsaPublicMaterial>() <= 4);
+    assert!(::core::mem::size_of::<HybridP384SlhDsaPublicMaterial>() == 128usize);
+};
+impl ::core::default::Default for HybridP384SlhDsaPublicMaterial {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for HybridP384SlhDsaPublicMaterial {
+    type Extension = [u8];
+    const TAG: u32 = u32::from_le_bytes(*b"H+S3");
+    fn make_ext<'a>(header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::unpad(header, extra)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
+pub struct HybridP384MlDsa44PublicMaterial {
+    pub x: [u32; 12],
+    pub y: [u32; 12],
+    pub mldsa: [u8; 1312],
+}
+const _: () = {
+    assert!(::core::mem::offset_of!(HybridP384MlDsa44PublicMaterial, x) == 0usize);
+    assert!(::core::mem::offset_of!(HybridP384MlDsa44PublicMaterial, y) == 48usize);
+    assert!(::core::mem::offset_of!(HybridP384MlDsa44PublicMaterial, mldsa) == 96usize);
+    assert!(::core::mem::align_of::<HybridP384MlDsa44PublicMaterial>() <= 4);
+    assert!(::core::mem::size_of::<HybridP384MlDsa44PublicMaterial>() == 1408usize);
+};
+impl ::core::default::Default for HybridP384MlDsa44PublicMaterial {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for HybridP384MlDsa44PublicMaterial {
+    type Extension = [u8];
+    const TAG: u32 = u32::from_le_bytes(*b"M4P3");
+    fn make_ext<'a>(header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::unpad(header, extra)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
 pub struct Rsa2048PublicMaterial {
     pub modulus: [u8; 256],
 }
@@ -421,6 +500,9 @@ pub enum PublicKeyKeyMaterial<'a> {
     Rsa2048(::openprot_tlv::TlvItem<'a, Rsa2048PublicMaterial>),
     Rsa3072(::openprot_tlv::TlvItem<'a, Rsa3072PublicMaterial>),
     Rsa4096(::openprot_tlv::TlvItem<'a, Rsa4096PublicMaterial>),
+    P384(::openprot_tlv::TlvItem<'a, P384PublicMaterial>),
+    HybridP384Slhdsa(::openprot_tlv::TlvItem<'a, HybridP384SlhDsaPublicMaterial>),
+    HybridP384Mldsa(::openprot_tlv::TlvItem<'a, HybridP384MlDsa44PublicMaterial>),
 }
 pub trait PublicKeyExt<'a> {
     fn p256(&self) -> Option<::openprot_tlv::TlvItem<'a, P256PublicMaterial>>;
@@ -435,6 +517,13 @@ pub trait PublicKeyExt<'a> {
     fn rsa2048(&self) -> Option<::openprot_tlv::TlvItem<'a, Rsa2048PublicMaterial>>;
     fn rsa3072(&self) -> Option<::openprot_tlv::TlvItem<'a, Rsa3072PublicMaterial>>;
     fn rsa4096(&self) -> Option<::openprot_tlv::TlvItem<'a, Rsa4096PublicMaterial>>;
+    fn p384(&self) -> Option<::openprot_tlv::TlvItem<'a, P384PublicMaterial>>;
+    fn hybrid_p384_slhdsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384SlhDsaPublicMaterial>>;
+    fn hybrid_p384_mldsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384MlDsa44PublicMaterial>>;
     fn key_material(&self) -> Option<PublicKeyKeyMaterial<'a>>;
 }
 impl<'a> PublicKeyExt<'a> for ::openprot_tlv::TlvItem<'a, PublicKey> {
@@ -491,6 +580,28 @@ impl<'a> PublicKeyExt<'a> for ::openprot_tlv::TlvItem<'a, PublicKey> {
             .next()
     }
     #[inline(always)]
+    fn p384(&self) -> Option<::openprot_tlv::TlvItem<'a, P384PublicMaterial>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<P384PublicMaterial>()
+            .next()
+    }
+    #[inline(always)]
+    fn hybrid_p384_slhdsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384SlhDsaPublicMaterial>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<HybridP384SlhDsaPublicMaterial>()
+            .next()
+    }
+    #[inline(always)]
+    fn hybrid_p384_mldsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384MlDsa44PublicMaterial>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<HybridP384MlDsa44PublicMaterial>()
+            .next()
+    }
+    #[inline(always)]
     fn key_material(&self) -> Option<PublicKeyKeyMaterial<'a>> {
         use ::openprot_tlv::TlvQuery;
         for item in ::openprot_tlv::TlvQuery::ext(self).iter::<::openprot_tlv::TlvAny>() {
@@ -517,6 +628,15 @@ impl<'a> PublicKeyExt<'a> for ::openprot_tlv::TlvItem<'a, PublicKey> {
             }
             if let Some(val) = item.cast::<Rsa4096PublicMaterial>() {
                 return Some(PublicKeyKeyMaterial::Rsa4096(val));
+            }
+            if let Some(val) = item.cast::<P384PublicMaterial>() {
+                return Some(PublicKeyKeyMaterial::P384(val));
+            }
+            if let Some(val) = item.cast::<HybridP384SlhDsaPublicMaterial>() {
+                return Some(PublicKeyKeyMaterial::HybridP384Slhdsa(val));
+            }
+            if let Some(val) = item.cast::<HybridP384MlDsa44PublicMaterial>() {
+                return Some(PublicKeyKeyMaterial::HybridP384Mldsa(val));
             }
         }
         None
@@ -650,6 +770,85 @@ impl ::openprot_tlv::TlvObject for HybridP256MlDsa44Signature {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(C)]
+pub struct P384Signature {
+    pub r: [u32; 12],
+    pub s: [u32; 12],
+}
+const _: () = {
+    assert!(::core::mem::offset_of!(P384Signature, r) == 0usize);
+    assert!(::core::mem::offset_of!(P384Signature, s) == 48usize);
+    assert!(::core::mem::align_of::<P384Signature>() <= 4);
+    assert!(::core::mem::size_of::<P384Signature>() == 96usize);
+};
+impl ::core::default::Default for P384Signature {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for P384Signature {
+    type Extension = [u8];
+    const TAG: u32 = u32::from_le_bytes(*b"P384");
+    fn make_ext<'a>(header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::unpad(header, extra)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
+pub struct HybridP384SlhDsaSignature {
+    pub r: [u32; 12],
+    pub s: [u32; 12],
+    pub slhdsa: [u32; 1964],
+}
+const _: () = {
+    assert!(::core::mem::offset_of!(HybridP384SlhDsaSignature, r) == 0usize);
+    assert!(::core::mem::offset_of!(HybridP384SlhDsaSignature, s) == 48usize);
+    assert!(::core::mem::offset_of!(HybridP384SlhDsaSignature, slhdsa) == 96usize);
+    assert!(::core::mem::align_of::<HybridP384SlhDsaSignature>() <= 4);
+    assert!(::core::mem::size_of::<HybridP384SlhDsaSignature>() == 7952usize);
+};
+impl ::core::default::Default for HybridP384SlhDsaSignature {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for HybridP384SlhDsaSignature {
+    type Extension = [u8];
+    const TAG: u32 = u32::from_le_bytes(*b"H+S3");
+    fn make_ext<'a>(header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::unpad(header, extra)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
+pub struct HybridP384MlDsa44Signature {
+    pub r: [u32; 12],
+    pub s: [u32; 12],
+    pub mldsa: [u8; 2420],
+}
+const _: () = {
+    assert!(::core::mem::offset_of!(HybridP384MlDsa44Signature, r) == 0usize);
+    assert!(::core::mem::offset_of!(HybridP384MlDsa44Signature, s) == 48usize);
+    assert!(::core::mem::offset_of!(HybridP384MlDsa44Signature, mldsa) == 96usize);
+    assert!(::core::mem::align_of::<HybridP384MlDsa44Signature>() <= 4);
+    assert!(::core::mem::size_of::<HybridP384MlDsa44Signature>() == 2516usize);
+};
+impl ::core::default::Default for HybridP384MlDsa44Signature {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for HybridP384MlDsa44Signature {
+    type Extension = [u8];
+    const TAG: u32 = u32::from_le_bytes(*b"M4P3");
+    fn make_ext<'a>(header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::unpad(header, extra)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
 pub struct SignatureContainer {}
 const _: () = {
     assert!(::core::mem::align_of::<SignatureContainer>() <= 4);
@@ -711,6 +910,9 @@ pub enum SignatureSignature<'a> {
     Mldsa(::openprot_tlv::TlvItem<'a, MlDsa44Signature>),
     HybridP256Slhdsa(::openprot_tlv::TlvItem<'a, HybridP256SlhDsaSignature>),
     HybridP256Mldsa(::openprot_tlv::TlvItem<'a, HybridP256MlDsa44Signature>),
+    P384(::openprot_tlv::TlvItem<'a, P384Signature>),
+    HybridP384Slhdsa(::openprot_tlv::TlvItem<'a, HybridP384SlhDsaSignature>),
+    HybridP384Mldsa(::openprot_tlv::TlvItem<'a, HybridP384MlDsa44Signature>),
 }
 pub trait SignatureExt<'a> {
     fn p256(&self) -> Option<::openprot_tlv::TlvItem<'a, P256Signature>>;
@@ -718,6 +920,9 @@ pub trait SignatureExt<'a> {
     fn mldsa(&self) -> Option<::openprot_tlv::TlvItem<'a, MlDsa44Signature>>;
     fn hybrid_p256_slhdsa(&self) -> Option<::openprot_tlv::TlvItem<'a, HybridP256SlhDsaSignature>>;
     fn hybrid_p256_mldsa(&self) -> Option<::openprot_tlv::TlvItem<'a, HybridP256MlDsa44Signature>>;
+    fn p384(&self) -> Option<::openprot_tlv::TlvItem<'a, P384Signature>>;
+    fn hybrid_p384_slhdsa(&self) -> Option<::openprot_tlv::TlvItem<'a, HybridP384SlhDsaSignature>>;
+    fn hybrid_p384_mldsa(&self) -> Option<::openprot_tlv::TlvItem<'a, HybridP384MlDsa44Signature>>;
     fn signature(&self) -> Option<SignatureSignature<'a>>;
 }
 impl<'a> SignatureExt<'a> for ::openprot_tlv::TlvItem<'a, Signature> {
@@ -752,6 +957,24 @@ impl<'a> SignatureExt<'a> for ::openprot_tlv::TlvItem<'a, Signature> {
             .next()
     }
     #[inline(always)]
+    fn p384(&self) -> Option<::openprot_tlv::TlvItem<'a, P384Signature>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<P384Signature>()
+            .next()
+    }
+    #[inline(always)]
+    fn hybrid_p384_slhdsa(&self) -> Option<::openprot_tlv::TlvItem<'a, HybridP384SlhDsaSignature>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<HybridP384SlhDsaSignature>()
+            .next()
+    }
+    #[inline(always)]
+    fn hybrid_p384_mldsa(&self) -> Option<::openprot_tlv::TlvItem<'a, HybridP384MlDsa44Signature>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<HybridP384MlDsa44Signature>()
+            .next()
+    }
+    #[inline(always)]
     fn signature(&self) -> Option<SignatureSignature<'a>> {
         use ::openprot_tlv::TlvQuery;
         for item in ::openprot_tlv::TlvQuery::ext(self).iter::<::openprot_tlv::TlvAny>() {
@@ -769,6 +992,15 @@ impl<'a> SignatureExt<'a> for ::openprot_tlv::TlvItem<'a, Signature> {
             }
             if let Some(val) = item.cast::<HybridP256MlDsa44Signature>() {
                 return Some(SignatureSignature::HybridP256Mldsa(val));
+            }
+            if let Some(val) = item.cast::<P384Signature>() {
+                return Some(SignatureSignature::P384(val));
+            }
+            if let Some(val) = item.cast::<HybridP384SlhDsaSignature>() {
+                return Some(SignatureSignature::HybridP384Slhdsa(val));
+            }
+            if let Some(val) = item.cast::<HybridP384MlDsa44Signature>() {
+                return Some(SignatureSignature::HybridP384Mldsa(val));
             }
         }
         None
@@ -1229,6 +1461,178 @@ impl<'a> HybridP256MlDsa44FingerprintExt<'a>
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
 #[repr(C)]
+pub struct P384Fingerprint {}
+const _: () = {
+    assert!(::core::mem::align_of::<P384Fingerprint>() <= 4);
+    assert!(::core::mem::size_of::<P384Fingerprint>() == 0usize);
+};
+impl ::core::default::Default for P384Fingerprint {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for P384Fingerprint {
+    type Extension = ::openprot_tlv::TlvData;
+    const TAG: u32 = u32::from_le_bytes(*b"P384");
+    fn make_ext<'a>(_header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::TlvData::overlay(extra)
+    }
+}
+pub enum P384FingerprintDigest<'a> {
+    Sha2256(::openprot_tlv::TlvItem<'a, Sha2_256Digest>),
+    Sha2384(::openprot_tlv::TlvItem<'a, Sha2_384Digest>),
+}
+pub trait P384FingerprintExt<'a> {
+    fn sha2_256(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_256Digest>>;
+    fn sha2_384(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_384Digest>>;
+    fn digest(&self) -> Option<P384FingerprintDigest<'a>>;
+}
+impl<'a> P384FingerprintExt<'a> for ::openprot_tlv::TlvItem<'a, P384Fingerprint> {
+    #[inline(always)]
+    fn sha2_256(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_256Digest>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<Sha2_256Digest>()
+            .next()
+    }
+    #[inline(always)]
+    fn sha2_384(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_384Digest>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<Sha2_384Digest>()
+            .next()
+    }
+    #[inline(always)]
+    fn digest(&self) -> Option<P384FingerprintDigest<'a>> {
+        use ::openprot_tlv::TlvQuery;
+        for item in ::openprot_tlv::TlvQuery::ext(self).iter::<::openprot_tlv::TlvAny>() {
+            if let Some(val) = item.cast::<Sha2_256Digest>() {
+                return Some(P384FingerprintDigest::Sha2256(val));
+            }
+            if let Some(val) = item.cast::<Sha2_384Digest>() {
+                return Some(P384FingerprintDigest::Sha2384(val));
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
+pub struct HybridP384SlhDsaFingerprint {}
+const _: () = {
+    assert!(::core::mem::align_of::<HybridP384SlhDsaFingerprint>() <= 4);
+    assert!(::core::mem::size_of::<HybridP384SlhDsaFingerprint>() == 0usize);
+};
+impl ::core::default::Default for HybridP384SlhDsaFingerprint {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for HybridP384SlhDsaFingerprint {
+    type Extension = ::openprot_tlv::TlvData;
+    const TAG: u32 = u32::from_le_bytes(*b"H+S3");
+    fn make_ext<'a>(_header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::TlvData::overlay(extra)
+    }
+}
+pub enum HybridP384SlhDsaFingerprintDigest<'a> {
+    Sha2256(::openprot_tlv::TlvItem<'a, Sha2_256Digest>),
+    Sha2384(::openprot_tlv::TlvItem<'a, Sha2_384Digest>),
+}
+pub trait HybridP384SlhDsaFingerprintExt<'a> {
+    fn sha2_256(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_256Digest>>;
+    fn sha2_384(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_384Digest>>;
+    fn digest(&self) -> Option<HybridP384SlhDsaFingerprintDigest<'a>>;
+}
+impl<'a> HybridP384SlhDsaFingerprintExt<'a>
+    for ::openprot_tlv::TlvItem<'a, HybridP384SlhDsaFingerprint>
+{
+    #[inline(always)]
+    fn sha2_256(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_256Digest>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<Sha2_256Digest>()
+            .next()
+    }
+    #[inline(always)]
+    fn sha2_384(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_384Digest>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<Sha2_384Digest>()
+            .next()
+    }
+    #[inline(always)]
+    fn digest(&self) -> Option<HybridP384SlhDsaFingerprintDigest<'a>> {
+        use ::openprot_tlv::TlvQuery;
+        for item in ::openprot_tlv::TlvQuery::ext(self).iter::<::openprot_tlv::TlvAny>() {
+            if let Some(val) = item.cast::<Sha2_256Digest>() {
+                return Some(HybridP384SlhDsaFingerprintDigest::Sha2256(val));
+            }
+            if let Some(val) = item.cast::<Sha2_384Digest>() {
+                return Some(HybridP384SlhDsaFingerprintDigest::Sha2384(val));
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
+pub struct HybridP384MlDsa44Fingerprint {}
+const _: () = {
+    assert!(::core::mem::align_of::<HybridP384MlDsa44Fingerprint>() <= 4);
+    assert!(::core::mem::size_of::<HybridP384MlDsa44Fingerprint>() == 0usize);
+};
+impl ::core::default::Default for HybridP384MlDsa44Fingerprint {
+    fn default() -> Self {
+        ::zerocopy::FromZeros::new_zeroed()
+    }
+}
+impl ::openprot_tlv::TlvObject for HybridP384MlDsa44Fingerprint {
+    type Extension = ::openprot_tlv::TlvData;
+    const TAG: u32 = u32::from_le_bytes(*b"M4P3");
+    fn make_ext<'a>(_header: &::openprot_tlv::TlvHeader, extra: &'a [u32]) -> &'a Self::Extension {
+        ::openprot_tlv::TlvData::overlay(extra)
+    }
+}
+pub enum HybridP384MlDsa44FingerprintDigest<'a> {
+    Sha2256(::openprot_tlv::TlvItem<'a, Sha2_256Digest>),
+    Sha2384(::openprot_tlv::TlvItem<'a, Sha2_384Digest>),
+}
+pub trait HybridP384MlDsa44FingerprintExt<'a> {
+    fn sha2_256(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_256Digest>>;
+    fn sha2_384(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_384Digest>>;
+    fn digest(&self) -> Option<HybridP384MlDsa44FingerprintDigest<'a>>;
+}
+impl<'a> HybridP384MlDsa44FingerprintExt<'a>
+    for ::openprot_tlv::TlvItem<'a, HybridP384MlDsa44Fingerprint>
+{
+    #[inline(always)]
+    fn sha2_256(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_256Digest>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<Sha2_256Digest>()
+            .next()
+    }
+    #[inline(always)]
+    fn sha2_384(&self) -> Option<::openprot_tlv::TlvItem<'a, Sha2_384Digest>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<Sha2_384Digest>()
+            .next()
+    }
+    #[inline(always)]
+    fn digest(&self) -> Option<HybridP384MlDsa44FingerprintDigest<'a>> {
+        use ::openprot_tlv::TlvQuery;
+        for item in ::openprot_tlv::TlvQuery::ext(self).iter::<::openprot_tlv::TlvAny>() {
+            if let Some(val) = item.cast::<Sha2_256Digest>() {
+                return Some(HybridP384MlDsa44FingerprintDigest::Sha2256(val));
+            }
+            if let Some(val) = item.cast::<Sha2_384Digest>() {
+                return Some(HybridP384MlDsa44FingerprintDigest::Sha2384(val));
+            }
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromBytes, IntoBytes, Immutable, KnownLayout)]
+#[repr(C)]
 pub struct KeyFingerprint {
     pub key_domain: KeyDomain,
 }
@@ -1258,6 +1662,9 @@ pub enum KeyFingerprintKeyType<'a> {
     HybridP256Slhdsa(::openprot_tlv::TlvItem<'a, HybridP256SlhDsaFingerprint>),
     Mldsa(::openprot_tlv::TlvItem<'a, MlDsa44Fingerprint>),
     HybridP256Mldsa(::openprot_tlv::TlvItem<'a, HybridP256MlDsa44Fingerprint>),
+    P384(::openprot_tlv::TlvItem<'a, P384Fingerprint>),
+    HybridP384Slhdsa(::openprot_tlv::TlvItem<'a, HybridP384SlhDsaFingerprint>),
+    HybridP384Mldsa(::openprot_tlv::TlvItem<'a, HybridP384MlDsa44Fingerprint>),
 }
 pub trait KeyFingerprintExt<'a> {
     fn p256(&self) -> Option<::openprot_tlv::TlvItem<'a, P256Fingerprint>>;
@@ -1272,6 +1679,13 @@ pub trait KeyFingerprintExt<'a> {
     fn hybrid_p256_mldsa(
         &self,
     ) -> Option<::openprot_tlv::TlvItem<'a, HybridP256MlDsa44Fingerprint>>;
+    fn p384(&self) -> Option<::openprot_tlv::TlvItem<'a, P384Fingerprint>>;
+    fn hybrid_p384_slhdsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384SlhDsaFingerprint>>;
+    fn hybrid_p384_mldsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384MlDsa44Fingerprint>>;
     fn key_type(&self) -> Option<KeyFingerprintKeyType<'a>>;
 }
 impl<'a> KeyFingerprintExt<'a> for ::openprot_tlv::TlvItem<'a, KeyFingerprint> {
@@ -1328,6 +1742,28 @@ impl<'a> KeyFingerprintExt<'a> for ::openprot_tlv::TlvItem<'a, KeyFingerprint> {
             .next()
     }
     #[inline(always)]
+    fn p384(&self) -> Option<::openprot_tlv::TlvItem<'a, P384Fingerprint>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<P384Fingerprint>()
+            .next()
+    }
+    #[inline(always)]
+    fn hybrid_p384_slhdsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384SlhDsaFingerprint>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<HybridP384SlhDsaFingerprint>()
+            .next()
+    }
+    #[inline(always)]
+    fn hybrid_p384_mldsa(
+        &self,
+    ) -> Option<::openprot_tlv::TlvItem<'a, HybridP384MlDsa44Fingerprint>> {
+        ::openprot_tlv::TlvQuery::ext(self)
+            .iter::<HybridP384MlDsa44Fingerprint>()
+            .next()
+    }
+    #[inline(always)]
     fn key_type(&self) -> Option<KeyFingerprintKeyType<'a>> {
         use ::openprot_tlv::TlvQuery;
         for item in ::openprot_tlv::TlvQuery::ext(self).iter::<::openprot_tlv::TlvAny>() {
@@ -1354,6 +1790,15 @@ impl<'a> KeyFingerprintExt<'a> for ::openprot_tlv::TlvItem<'a, KeyFingerprint> {
             }
             if let Some(val) = item.cast::<HybridP256MlDsa44Fingerprint>() {
                 return Some(KeyFingerprintKeyType::HybridP256Mldsa(val));
+            }
+            if let Some(val) = item.cast::<P384Fingerprint>() {
+                return Some(KeyFingerprintKeyType::P384(val));
+            }
+            if let Some(val) = item.cast::<HybridP384SlhDsaFingerprint>() {
+                return Some(KeyFingerprintKeyType::HybridP384Slhdsa(val));
+            }
+            if let Some(val) = item.cast::<HybridP384MlDsa44Fingerprint>() {
+                return Some(KeyFingerprintKeyType::HybridP384Mldsa(val));
             }
         }
         None

@@ -113,6 +113,36 @@ message HybridP256MlDsa44PublicMaterial {
       [(openprot.tlv.offset) = 64, (openprot.tlv.type) = "[u8; 1312]"];
 }
 
+message P384PublicMaterial {
+  option (openprot.tlv.tlv_fourcc) = "P384";
+  // P384 `x` coordinate in little-endian byte order.
+  bytes x = 1 [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u32; 12]"];
+  // P384 `y` coordinate in little-endian byte order.
+  bytes y = 2 [(openprot.tlv.offset) = 48, (openprot.tlv.type) = "[u32; 12]"];
+}
+
+message HybridP384SlhDsaPublicMaterial {
+  option (openprot.tlv.tlv_fourcc) = "H+S3";
+  // P384 `x` coordinate in little-endian byte order.
+  bytes x = 1 [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u32; 12]"];
+  // P384 `y` coordinate in little-endian byte order.
+  bytes y = 2 [(openprot.tlv.offset) = 48, (openprot.tlv.type) = "[u32; 12]"];
+  // SLH-DSA SHA2-128s key material.
+  bytes slhdsa = 3
+      [(openprot.tlv.offset) = 96, (openprot.tlv.type) = "[u32; 8]"];
+}
+
+message HybridP384MlDsa44PublicMaterial {
+  option (openprot.tlv.tlv_fourcc) = "M4P3";
+  // P384 `x` coordinate in little-endian byte order.
+  bytes x = 1 [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u32; 12]"];
+  // P384 `y` coordinate in little-endian byte order.
+  bytes y = 2 [(openprot.tlv.offset) = 48, (openprot.tlv.type) = "[u32; 12]"];
+  // ML-DSA-44 key material.
+  bytes mldsa = 3
+      [(openprot.tlv.offset) = 96, (openprot.tlv.type) = "[u8; 1312]"];
+}
+
 // The public exponent is not carried in this message: it is fixed at 65537
 // (0x10001, F4) for all supported RSA keys, so only the modulus is needed to
 // reconstruct the public key.
@@ -157,6 +187,9 @@ message PublicKey {
     Rsa2048PublicMaterial rsa2048 = 7;
     Rsa3072PublicMaterial rsa3072 = 8;
     Rsa4096PublicMaterial rsa4096 = 9;
+    P384PublicMaterial p384 = 10;
+    HybridP384SlhDsaPublicMaterial hybrid_p384_slhdsa = 11;
+    HybridP384MlDsa44PublicMaterial hybrid_p384_mldsa = 12;
   }
 }
 
@@ -208,6 +241,36 @@ message HybridP256MlDsa44Signature {
       [(openprot.tlv.offset) = 64, (openprot.tlv.type) = "[u8; 2420]"];
 }
 
+message P384Signature {
+  option (openprot.tlv.tlv_fourcc) = "P384";
+  // P384 `r` in little-endian byte order.
+  bytes r = 1 [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u32; 12]"];
+  // P384 `s` in little-endian byte order.
+  bytes s = 2 [(openprot.tlv.offset) = 48, (openprot.tlv.type) = "[u32; 12]"];
+}
+
+message HybridP384SlhDsaSignature {
+  option (openprot.tlv.tlv_fourcc) = "H+S3";
+  // P384 `r` in little-endian byte order.
+  bytes r = 1 [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u32; 12]"];
+  // P384 `s` in little-endian byte order.
+  bytes s = 2 [(openprot.tlv.offset) = 48, (openprot.tlv.type) = "[u32; 12]"];
+  // SLH-DSA signature.
+  bytes slhdsa = 3
+      [(openprot.tlv.offset) = 96, (openprot.tlv.type) = "[u32; 1964]"];
+}
+
+message HybridP384MlDsa44Signature {
+  option (openprot.tlv.tlv_fourcc) = "M4P3";
+  // P384 `r` in little-endian byte order.
+  bytes r = 1 [(openprot.tlv.offset) = 0, (openprot.tlv.type) = "[u32; 12]"];
+  // P384 `s` in little-endian byte order.
+  bytes s = 2 [(openprot.tlv.offset) = 48, (openprot.tlv.type) = "[u32; 12]"];
+  // Pure ML-DSA-44 signature (empty context).
+  bytes mldsa = 3
+      [(openprot.tlv.offset) = 96, (openprot.tlv.type) = "[u8; 2420]"];
+}
+
 message SignatureContainer {
   option (openprot.tlv.tlv_fourcc) = "SIGC";
 
@@ -226,6 +289,9 @@ message Signature {
     MlDsa44Signature mldsa = 3;
     HybridP256SlhDsaSignature hybrid_p256_slhdsa = 4;
     HybridP256MlDsa44Signature hybrid_p256_mldsa = 5;
+    P384Signature p384 = 6;
+    HybridP384SlhDsaSignature hybrid_p384_slhdsa = 7;
+    HybridP384MlDsa44Signature hybrid_p384_mldsa = 8;
   }
 }
 
@@ -297,6 +363,30 @@ message HybridP256MlDsa44Fingerprint {
   }
 }
 
+message P384Fingerprint {
+  option (openprot.tlv.tlv_fourcc) = "P384";
+  oneof digest {
+    Sha2_256Digest sha2_256 = 1;
+    Sha2_384Digest sha2_384 = 2;
+  }
+}
+
+message HybridP384SlhDsaFingerprint {
+  option (openprot.tlv.tlv_fourcc) = "H+S3";
+  oneof digest {
+    Sha2_256Digest sha2_256 = 1;
+    Sha2_384Digest sha2_384 = 2;
+  }
+}
+
+message HybridP384MlDsa44Fingerprint {
+  option (openprot.tlv.tlv_fourcc) = "M4P3";
+  oneof digest {
+    Sha2_256Digest sha2_256 = 1;
+    Sha2_384Digest sha2_384 = 2;
+  }
+}
+
 // Public key fingerprint.
 message KeyFingerprint {
   option (openprot.tlv.tlv_fourcc) = "KFIP";
@@ -313,6 +403,9 @@ message KeyFingerprint {
     HybridP256SlhDsaFingerprint hybrid_p256_slhdsa = 7;
     MlDsa44Fingerprint mldsa = 8;
     HybridP256MlDsa44Fingerprint hybrid_p256_mldsa = 9;
+    P384Fingerprint p384 = 10;
+    HybridP384SlhDsaFingerprint hybrid_p384_slhdsa = 11;
+    HybridP384MlDsa44Fingerprint hybrid_p384_mldsa = 12;
   }
 }
 

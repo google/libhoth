@@ -662,6 +662,9 @@ mod tests {
             K::HybridP256Slhdsa(_) => Algorithm::HybridP256Slhdsa,
             K::Mldsa(_) => Algorithm::Mldsa,
             K::HybridP256Mldsa(_) => Algorithm::HybridP256Mldsa,
+            K::P384(_) | K::HybridP384Slhdsa(_) | K::HybridP384Mldsa(_) => {
+                panic!("tlvtool does not build P-384 fingerprints yet")
+            }
         }
     }
 
