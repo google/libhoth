@@ -1,6 +1,8 @@
+"""Bzlmod module extension fetching libusb from GitHub."""
+
 load("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
 
-def _libusb_extension_impl(ctx):
+def _libusb_extension_impl(_ctx):
     git_repository(
         name = "libusb",
         build_file = "@libhoth//:external/libusb.BUILD",
