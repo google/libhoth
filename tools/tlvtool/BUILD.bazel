@@ -64,8 +64,15 @@ rust_binary(
     ],
 )
 
+# Generated test public keys; their private keys were discarded.
+filegroup(
+    name = "test_keys",
+    testonly = True,
+    srcs = glob(["testdata/keys/*.pem"]),
+)
 rust_test(
     name = "tlvtool_test",
     crate = ":tlvtool_lib",
+    compile_data = [":test_keys"],
     edition = "2024",
 )
