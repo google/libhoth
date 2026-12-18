@@ -1,5 +1,6 @@
 protocol_srcs = [
     'opentitan_version.c',
+    'opentitan_boot_svc.c',
     'host_cmd.c',
     'rot_firmware_version.c',
     'payload_status.c',
