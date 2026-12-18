@@ -9,3 +9,8 @@ test:clang --action_env=CC=/usr/lib/llvm-19/bin/clang --action_env=CXX=/usr/lib/
 # Use the upb kernel for Rust protobuf, as mutask does. The TLV libraries read
 # proto options from build-time descriptor sets, so they work with either kernel.
 build --@protobuf//rust:rust_proto_library_kernel=upb
+
+# Enable the Rust clippy aspect with warnings treated as errors.
+# Run with: bazel build --output_groups=+clippy_checks //...
+build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build --@rules_rust//:clippy_flags=-D,warnings

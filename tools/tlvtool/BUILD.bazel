@@ -69,3 +69,9 @@ rust_test(
     crate = ":tlvtool_lib",
     edition = "2024",
 )
+
+rust_test(
+    name = "tlvtool_bin_test",
+    crate = ":tlvtool",
+    edition = "2024",
+)
