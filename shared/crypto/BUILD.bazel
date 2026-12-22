@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 rust_library(
@@ -35,53 +34,5 @@ rust_test(
     rustc_flags = [
         "-C",
         "debug-assertions",
-    ],
-)
-
-cc_library(
-    name = "shake_c",
-    srcs = ["shake.c"],
-    hdrs = [
-        "shake.h",
-        "shake_rust_bindings.h",
-    ],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//third_party/embedpqc",
-    ],
-)
-
-rust_library(
-    name = "shake",
-    srcs = ["shake.rs"],
-    crate_name = "openprot_shake",
-    edition = "2024",
-    visibility = ["//visibility:public"],
-)
-
-rust_library(
-    name = "shake_sw",
-    srcs = ["shake_sw.rs"],
-    crate_name = "openprot_shake_sw",
-    edition = "2024",
-    visibility = ["//visibility:public"],
-    deps = [
-        ":shake",
-        ":shake_c",
-    ],
-)
-
-rust_test(
-    name = "shake_sw_test",
-    crate = ":shake_sw",
-    edition = "2024",
-)
-
-cc_test(
-    name = "shake_c_test",
-    srcs = ["shake_test.cc"],
-    deps = [
-        ":shake_c",
-        "@googletest//:gtest_main",
     ],
 )

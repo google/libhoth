@@ -31,8 +31,6 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//shared/crypto:sha256_sw",
-        "//shared/crypto:shake",
-        "//shared/crypto:shake_sw",
         "//shared/fingerprints",
         "//shared/openprot/proto",
         "//shared/openprot/proto:crypto_rust_proto",

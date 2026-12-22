@@ -35,16 +35,12 @@ use anyhow::anyhow;
 use anyhow::ensure;
 use crypto_tlv::HybridP256MlDsa44PublicMaterial;
 use openprot_fingerprints::FingerprintableKey;
-use openprot_shake::Shake256;
 use openprot_tlv::TlvBuilder;
 use openprot_tlv::TlvData;
 use openprot_tlv::TlvHeader;
 use openprot_tlv::TlvItem;
 use openprot_tlv::TlvObject;
 use std::path::Path;
-
-/// Length of the FIPS 204 message representative `mu`.
-const MLDSA44_MU_LEN: usize = 64;
 
 /// The four offline artefacts that make up one hybrid P-256 + ML-DSA-44 signature.
 ///
@@ -100,21 +96,6 @@ fn verify_p256(
         .map_err(|_| anyhow!("signature does not match the record digest"))
 }
 
-/// Computes the FIPS 204 message representative `mu` exactly as the firmware does.
-///
-/// `mu = SHAKE256(SHAKE256(pk, 64) || 0x00 || 0x00 || message, 64)`, where the
-/// two zero bytes are the pure-mode domain separator and an empty context.
-fn mldsa44_mu(public_key: &[u8; MLDSA44_PUBLIC_KEY_LEN], message: &[u8]) -> [u8; MLDSA44_MU_LEN] {
-    let mut mu = [0u8; MLDSA44_MU_LEN];
-    openprot_shake_sw::shake256(public_key, &mut mu);
-    let mut shake = openprot_shake_sw::SoftShake256::new();
-    shake.absorb(&mu);
-    shake.absorb(&[0, 0]);
-    shake.absorb(message);
-    shake.squeeze(&mut mu);
-    mu
-}
-
 /// Verifies an ML-DSA-44 signature over `message` in pure mode with an empty context.
 fn verify_mldsa44(
     public_key: &[u8; MLDSA44_PUBLIC_KEY_LEN],
@@ -122,20 +103,25 @@ fn verify_mldsa44(
     message: &[u8],
 ) -> Result<()> {
     unsafe extern "C" {
-        /// Returns 1 when `signature` is valid for `mu` under `public_key`, 0 otherwise.
-        fn mldsa44_tiny_verify_mu(
+        /// Returns 1 when `signature` is valid for `message` under `public_key`, 0 otherwise.
+        fn mldsa44_tiny_verify(
             public_key: *const u8,
             signature: *const u8,
-            mu: *const u8,
+            msg: *const u8,
+            msg_len: usize,
         ) -> core::ffi::c_int;
     }
 
-    let mu = mldsa44_mu(public_key, message);
     // SAFETY: the three pointers address live buffers of exactly
-    // MLDSA44_PUBLIC_KEY_LEN, MLDSA44_SIGNATURE_LEN and MLDSA44_MU_LEN bytes,
-    // which is what `mldsa44_tiny_verify_mu` reads.
+    // MLDSA44_PUBLIC_KEY_LEN, MLDSA44_SIGNATURE_LEN and `message.len()` bytes,
+    // which is what `mldsa44_tiny_verify` reads.
     let valid = unsafe {
-        mldsa44_tiny_verify_mu(public_key.as_ptr(), signature.as_ptr(), mu.as_ptr()) == 1
+        mldsa44_tiny_verify(
+            public_key.as_ptr(),
+            signature.as_ptr(),
+            message.as_ptr(),
+            message.len(),
+        ) == 1
     };
     ensure!(valid, "signature does not match the record");
     Ok(())
@@ -446,10 +432,8 @@ mod tests {
 
     /// Mints a genuinely verifying hybrid signature over `message`.
     ///
-    /// The ML-DSA half is signed through embedpqc's one-shot pure API, while
-    /// [`verify_mldsa44`] checks it through the `mu` this crate derives itself.
-    /// Two independent derivations of `mu` therefore have to agree for any of
-    /// these tests to pass.
+    /// The ML-DSA half is signed in pure mode with an empty context via
+    /// embedpqc's one-shot API, matching [`verify_mldsa44`].
     fn sign(message: &[u8]) -> HybridMaterial<Vec<u8>> {
         let signed = tlvtool_test_signer::sign(&EC_PRIVATE_SCALAR, &MLDSA_SEED, message);
         HybridMaterial {
