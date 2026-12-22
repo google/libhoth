@@ -77,3 +77,9 @@ rust_test(
     compile_data = [":test_keys"],
     edition = "2024",
 )
+
+rust_test(
+    name = "tlvtool_bin_test",
+    crate = ":tlvtool",
+    edition = "2024",
+)

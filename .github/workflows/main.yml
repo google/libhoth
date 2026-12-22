@@ -51,7 +51,24 @@ jobs:
 
       - name: Bazel tests
         run: |
-          bazel test ...
+          bazel test --test_output=errors ...
+
+      - name: Check Bazel formatting and lints (buildifier)
+        run: |
+          bazel run @buildifier_prebuilt//:buildifier -- -mode=diff -lint=warn \
+            $(git ls-files ':(glob)**/BUILD' ':(glob)**/BUILD.bazel' ':(glob)**/*.bzl' ':(glob)**/*.BUILD' MODULE.bazel)
+
+      - name: Check Rust formatting (rustfmt)
+        run: |
+          bazel build --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect --output_groups=rustfmt_checks ...
+
+      - name: Run Rust clippy
+        run: |
+          bazel build --output_groups=+clippy_checks ...
+
+      - name: Run C/C++ tests with ASan
+        run: |
+          bazel test --config=asan --test_output=errors //host/... //tools/htool/...
 
   build-macos:
     runs-on: 'macos-15'

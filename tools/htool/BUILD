@@ -52,9 +52,9 @@ cc_library(
         ":htool_header",
         "//host/protocol:libhoth_status",
         "//host/protocol:provisioning",
+        "//host/transports:libhoth_device",
         "//tools/common:htool_cmd",
         "//tools/common:macros",
-        "//host/transports:libhoth_device",
     ],
 )
 
@@ -103,9 +103,9 @@ cc_library(
         ":htool_security_v2_defs",
         ":htool_security_version",
         "//host/protocol:host_cmd",
+        "//host/transports:libhoth_device",
         "//tools/common:htool_cmd",
         "//tools/common:macros",
-        "//host/transports:libhoth_device",
     ],
 )
 
@@ -260,11 +260,11 @@ cc_library(
         "//host/protocol:target_watchdog",
         "//host/protocol:update_session",
         "//host/protocol:util",
-        "//tools/common:htool_cmd",
-        "//tools/common:macros",
         "//host/transports:libhoth_device",
         "//host/transports:libhoth_usb",
         "//host/transports:libhoth_usb_device",
+        "//tools/common:htool_cmd",
+        "//tools/common:macros",
         "@libusb",
     ] + select({
         "@platforms//os:macos": [],
@@ -292,9 +292,9 @@ cc_test(
         ":htool_provisioning",
         "//host/protocol:host_cmd",
         "//host/protocol/test:libhoth_device_mock",
+        "//host/transports:libhoth_device",
         "//tools/common:htool_cmd",
         "//tools/htool/test:test_util",
-        "//host/transports:libhoth_device",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -309,7 +309,7 @@ cc_library(
         "//host/protocol:host_cmd",
         "//host/protocol:libhoth_status",
         "//host/protocol:target_watchdog",
-        "//tools/common:htool_cmd",
         "//host/transports:libhoth_device",
+        "//tools/common:htool_cmd",
     ],
 )

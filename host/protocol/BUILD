@@ -7,8 +7,8 @@ cc_library(
     name = "libhoth_status",
     srcs = ["status.c"],
     hdrs = ["status.h"],
-    strip_include_prefix = "/host",
     defines = ["LIBHOTH_SUPPORT_LIBUSB"],
+    strip_include_prefix = "/host",
     visibility = ["//visibility:public"],
     deps = [
         "@libusb",
@@ -596,7 +596,6 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
-
 
 cc_library(
     name = "dfu_hostcmd",

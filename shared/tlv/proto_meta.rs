@@ -1590,10 +1590,8 @@ pub fn get_rust_struct_name(
         } else {
             format!("{}.", pkg)
         };
-        if full_type_name.starts_with(&pkg_prefix) {
-            if pkg.len() > best_package.len() {
-                best_package = pkg;
-            }
+        if full_type_name.starts_with(&pkg_prefix) && pkg.len() > best_package.len() {
+            best_package = pkg;
         }
     }
 
