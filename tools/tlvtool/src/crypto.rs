@@ -663,7 +663,7 @@ mod tests {
         raw_65.extend_from_slice(&raw_64);
         assert_eq!(parse_p256_public_key(&raw_65).unwrap(), (x, y));
 
-        // A real SPKI PEM: x starts 0x0580 24e0 (see the DER dump of the same key).
+        // A real SPKI PEM: x starts 0x07f9 fa50 (see the DER dump of the same key).
         let (x, _) = parse_p256_public_key(P256_SPKI_PEM.as_bytes()).unwrap();
         assert_eq!(x[..4], [0x07, 0xf9, 0xfa, 0x50]);
 

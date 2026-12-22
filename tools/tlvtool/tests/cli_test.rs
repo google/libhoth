@@ -316,8 +316,25 @@ fn test_build_fingerprints_key_files_from_json_p384() {
     )
     .unwrap();
 
-    let report = run(&["krr", "build", config.to_str().unwrap()]);
-    assert!(report.contains("Tag: 'KROT'"), "{report}");
+    let out = PathBuf::from(std::env::var(TEST_TEMPDIR).expect("TEST_TEMPDIR is not set"))
+        .join("build_keys_p384.bin");
+    let msg = run(&[
+        "krr",
+        "build",
+        config.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert!(msg.contains("successfully written"), "{msg}");
+
+    let bytes = std::fs::read(&out).unwrap();
+    for tag in [b"KROT", b"P384", b"H+S3", b"M4P3"] {
+        assert!(
+            bytes.chunks_exact(4).any(|w| w == tag),
+            "missing {:?} tag in built record",
+            std::str::from_utf8(tag).unwrap()
+        );
+    }
 }
 
 /// The fingerprint of [`P384_SPKI_PEM`]: `SHA2-256(x || y)` over the
