@@ -142,6 +142,22 @@ crate.spec(
     repositories = ["crates_libhoth"],
     version = "1.0.129",
 )
+crate.spec(
+    default_features = False,
+    package = "ecdsa",
+    repositories = ["crates_libhoth"],
+    version = "=0.16.9",
+)
+crate.spec(
+    default_features = False,
+    features = [
+        "arithmetic",
+        "ecdsa",
+    ],
+    package = "p256",
+    repositories = ["crates_libhoth"],
+    version = "=0.13.2",
+)
 
 # This repository contains crates that are intended for no_std environments.
 # We keep them in a separate repository so that "std" feature doesn't leak in
