@@ -17,6 +17,7 @@ load("@rules_rust//rust:defs.bzl", "rust_test")
 rust_test(
     name = "cli_test",
     srcs = ["cli_test.rs"],
+    compile_data = ["//tools/tlvtool:test_keys"],
     data = ["//tools/tlvtool"],
     edition = "2024",
     deps = ["@rules_rust//tools/runfiles"],

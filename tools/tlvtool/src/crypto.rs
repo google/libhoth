@@ -22,7 +22,7 @@
 //!
 //! # Byte order
 //!
-//! `crypto.proto` stores P-256 coordinates and scalars **little-endian** on
+//! `crypto.proto` stores EC coordinates and scalars **little-endian** on
 //! the wire, so their parsers return big-endian DER bytes and convert once in
 //! [`le_bytes`] / [`le_words`]. RSA moduli stay **big-endian** to match the
 //! V1 payload `ImageDescriptor` bytes that firmware fingerprints on flash.
@@ -37,8 +37,11 @@ use anyhow::ensure;
 use base64::Engine as _;
 use crypto_tlv::HybridP256MlDsa44PublicMaterial;
 use crypto_tlv::HybridP256SlhDsaPublicMaterial;
+use crypto_tlv::HybridP384MlDsa44PublicMaterial;
+use crypto_tlv::HybridP384SlhDsaPublicMaterial;
 use crypto_tlv::MlDsa44PublicMaterial;
 use crypto_tlv::P256PublicMaterial;
+use crypto_tlv::P384PublicMaterial;
 use crypto_tlv::Rsa2048PublicMaterial;
 use crypto_tlv::Rsa3072PublicMaterial;
 use crypto_tlv::Rsa4096PublicMaterial;
@@ -66,6 +69,12 @@ pub const P256_PUBLIC_KEY_LEN: usize = 64;
 /// Length of a raw P-256 signature (`r || s`), in bytes.
 pub const P256_SIGNATURE_LEN: usize = 64;
 
+/// Length of a raw P-384 public key (`x || y`), in bytes.
+pub const P384_PUBLIC_KEY_LEN: usize = 96;
+
+/// Length of a raw P-384 signature (`r || s`), in bytes.
+pub const P384_SIGNATURE_LEN: usize = 96;
+
 /// Length of an SLH-DSA-SHA2-128s public key (`PK.seed || PK.root`), in bytes.
 pub const SLHDSA128S_PUBLIC_KEY_LEN: usize = 32;
 
@@ -77,6 +86,12 @@ const RSA_PUBLIC_EXPONENT_F4: [u8; 3] = [0x01, 0x00, 0x01];
 const P256_SPKI_ALGORITHM_ID: [u8; 19] = [
     0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // 1.2.840.10045.2.1
     0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // 1.2.840.10045.3.1.7
+];
+
+/// DER `AlgorithmIdentifier` contents for ECDSA P-384 (`id-ecPublicKey`, `secp384r1`).
+const P384_SPKI_ALGORITHM_ID: [u8; 16] = [
+    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // 1.2.840.10045.2.1
+    0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, // 1.3.132.0.34
 ];
 
 // -----------------------------------------------------------------------------
@@ -114,22 +129,23 @@ fn raw_or_pem<T>(data: &[u8], parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
     parse(data).or_else(|| decode_pem(data).as_deref().and_then(parse))
 }
 
-/// Reverses a big-endian 256-bit integer into the little-endian byte order
-/// `crypto.proto` mandates for P-256 coordinates and scalars.
-pub fn le_bytes(be: &[u8; 32]) -> [u8; 32] {
+/// Reverses a big-endian `N`-byte integer into the little-endian byte order
+/// `crypto.proto` mandates for EC coordinates and scalars.
+pub fn le_bytes<const N: usize>(be: &[u8; N]) -> [u8; N] {
     let mut le = *be;
     le.reverse();
     le
 }
 
-/// Packs a big-endian 256-bit integer into little-endian `[u32; 8]`
+/// Packs a big-endian `N`-byte integer into little-endian `[u32; W]`
 /// (`word[0]` holds the least significant 32 bits).
-pub fn le_words(be: &[u8; 32]) -> [u32; 8] {
+pub fn le_words<const N: usize, const W: usize>(be: &[u8; N]) -> [u32; W] {
     words_of(&le_bytes(be))
 }
 
-/// Views 32 bytes as the eight native TLV words they occupy, in memory order.
-fn words_of(bytes: &[u8; 32]) -> [u32; 8] {
+/// Views `N` bytes as the `W` native TLV words they occupy, in memory order.
+fn words_of<const N: usize, const W: usize>(bytes: &[u8; N]) -> [u32; W] {
+    const { assert!(N == 4 * W, "N must be exactly 4 * W bytes") };
     core::array::from_fn(|i| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()))
 }
 
@@ -187,24 +203,28 @@ fn der_unsigned(value: &[u8]) -> &[u8] {
 }
 
 // -----------------------------------------------------------------------------
-// P-256 Public Key & Signature Parsing
+// ECDSA (P-256 / P-384) Public Key & Signature Parsing
 // -----------------------------------------------------------------------------
 
-/// Splits a 64-byte `a || b` buffer into its two 32-byte halves.
-fn split_halves(data: &[u8; 64]) -> ([u8; 32], [u8; 32]) {
-    let (a, b) = data.split_at(32);
+/// Splits a `2 * N`-byte `a || b` buffer into its two `N`-byte halves.
+fn split_halves<const N: usize, const M: usize>(data: &[u8; M]) -> ([u8; N], [u8; N]) {
+    const { assert!(M == 2 * N, "M must be exactly 2 * N bytes") };
+    let (a, b) = data.split_at(N);
     (a.try_into().unwrap(), b.try_into().unwrap())
 }
 
-/// Extracts an uncompressed SEC1 P-256 point (`0x04 || X || Y`) from a bare
-/// 65-byte point or a DER X.509 `SubjectPublicKeyInfo` with the P-256
-/// `AlgorithmIdentifier`.
-fn uncompressed_point(data: &[u8]) -> Option<([u8; 32], [u8; 32])> {
-    let raw = if data.len() == P256_PUBLIC_KEY_LEN + 1 {
+/// Extracts an uncompressed SEC1 point (`0x04 || X || Y`) with `N`-byte
+/// coordinates from a bare point or a DER X.509 `SubjectPublicKeyInfo` whose
+/// `AlgorithmIdentifier` contents equal `algorithm_id`.
+fn uncompressed_point<const N: usize>(
+    data: &[u8],
+    algorithm_id: &[u8],
+) -> Option<([u8; N], [u8; N])> {
+    let raw = if data.len() == 2 * N + 1 {
         data
     } else {
         let (alg_id, key) = spki_parts(data)?;
-        if alg_id != P256_SPKI_ALGORITHM_ID {
+        if alg_id != algorithm_id {
             return None;
         }
         key
@@ -212,8 +232,11 @@ fn uncompressed_point(data: &[u8]) -> Option<([u8; 32], [u8; 32])> {
     let [0x04, rest @ ..] = raw else {
         return None;
     };
-    let point: &[u8; P256_PUBLIC_KEY_LEN] = rest.try_into().ok()?;
-    Some(split_halves(point))
+    if rest.len() != 2 * N {
+        return None;
+    }
+    let (x, y) = rest.split_at(N);
+    Some((x.try_into().ok()?, y.try_into().ok()?))
 }
 
 /// Parses a P-256 public key into its big-endian `(x, y)` coordinates.
@@ -223,7 +246,8 @@ pub fn parse_p256_public_key(data: &[u8]) -> Result<([u8; 32], [u8; 32])> {
         return Ok(split_halves(xy));
     }
     // A bare SEC1 point, binary DER/SPKI wrapping one, or PEM of either.
-    raw_or_pem(data, uncompressed_point).context("Unrecognized P-256 public key encoding")
+    raw_or_pem(data, |d| uncompressed_point(d, &P256_SPKI_ALGORITHM_ID))
+        .context("Unrecognized P-256 public key encoding")
 }
 
 /// Parses a P-256 signature into its big-endian `(r, s)` scalars.
@@ -234,22 +258,42 @@ pub fn parse_p256_signature(data: &[u8]) -> Result<([u8; 32], [u8; 32])> {
     parse_der_signature(data).context("Expected 64-byte raw or DER P-256 signature")
 }
 
-/// Parses a DER `SEQUENCE { INTEGER r, INTEGER s }` ECDSA signature.
-fn parse_der_signature(data: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+/// Parses a P-384 public key into its big-endian `(x, y)` coordinates.
+pub fn parse_p384_public_key(data: &[u8]) -> Result<([u8; 48], [u8; 48])> {
+    // Bare `X || Y`, with no SEC1 point prefix.
+    if let Ok(xy) = <&[u8; P384_PUBLIC_KEY_LEN]>::try_from(data) {
+        return Ok(split_halves(xy));
+    }
+    // A bare SEC1 point, binary DER/SPKI wrapping one, or PEM of either.
+    raw_or_pem(data, |d| uncompressed_point(d, &P384_SPKI_ALGORITHM_ID))
+        .context("Unrecognized P-384 public key encoding")
+}
+
+/// Parses a P-384 signature into its big-endian `(r, s)` scalars.
+pub fn parse_p384_signature(data: &[u8]) -> Result<([u8; 48], [u8; 48])> {
+    if let Ok(rs) = <&[u8; P384_SIGNATURE_LEN]>::try_from(data) {
+        return Ok(split_halves(rs));
+    }
+    parse_der_signature(data).context("Expected 96-byte raw or DER P-384 signature")
+}
+
+/// Parses a DER `SEQUENCE { INTEGER r, INTEGER s }` ECDSA signature with
+/// `N`-byte scalars.
+fn parse_der_signature<const N: usize>(data: &[u8]) -> Option<([u8; N], [u8; N])> {
     let seq = der_expect(data, &mut 0, DER_SEQUENCE)?;
     let mut pos = 0;
-    let r = pad_to_32(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
-    let s = pad_to_32(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
+    let r = left_pad(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
+    let s = left_pad(der_unsigned(der_expect(seq, &mut pos, DER_INTEGER)?))?;
     Some((r, s))
 }
 
-/// Left-pads a big-endian integer of at most 32 bytes to exactly 32.
-fn pad_to_32(bytes: &[u8]) -> Option<[u8; 32]> {
-    if bytes.len() > 32 {
+/// Left-pads a big-endian integer of at most `N` bytes to exactly `N`.
+fn left_pad<const N: usize>(bytes: &[u8]) -> Option<[u8; N]> {
+    if bytes.len() > N {
         return None;
     }
-    let mut out = [0u8; 32];
-    out[32 - bytes.len()..].copy_from_slice(bytes);
+    let mut out = [0u8; N];
+    out[N - bytes.len()..].copy_from_slice(bytes);
     Some(out)
 }
 
@@ -355,12 +399,21 @@ pub enum Algorithm {
     HybridP256Slhdsa,
     Mldsa,
     HybridP256Mldsa,
+    P384,
+    HybridP384Slhdsa,
+    HybridP384Mldsa,
 }
 
 impl Algorithm {
     /// Whether keys of this algorithm are supplied as an EC part and a PQ part.
     pub fn is_hybrid(self) -> bool {
-        matches!(self, Self::HybridP256Slhdsa | Self::HybridP256Mldsa)
+        matches!(
+            self,
+            Self::HybridP256Slhdsa
+                | Self::HybridP256Mldsa
+                | Self::HybridP384Slhdsa
+                | Self::HybridP384Mldsa
+        )
     }
 }
 
@@ -382,11 +435,20 @@ pub enum KeyMaterial {
     HybridP256Slhdsa(HybridP256SlhDsaPublicMaterial),
     Mldsa(MlDsa44PublicMaterial),
     HybridP256Mldsa(HybridP256MlDsa44PublicMaterial),
+    P384(P384PublicMaterial),
+    HybridP384Slhdsa(HybridP384SlhDsaPublicMaterial),
+    HybridP384Mldsa(HybridP384MlDsa44PublicMaterial),
 }
 
 /// Builds the little-endian P-256 coordinates of `key`.
 fn p256_words(key: &[u8]) -> Result<([u32; 8], [u32; 8])> {
     let (x, y) = parse_p256_public_key(key)?;
+    Ok((le_words(&x), le_words(&y)))
+}
+
+/// Builds the little-endian P-384 coordinates of `key`.
+fn p384_words(key: &[u8]) -> Result<([u32; 12], [u32; 12])> {
+    let (x, y) = parse_p384_public_key(key)?;
     Ok((le_words(&x), le_words(&y)))
 }
 
@@ -444,6 +506,26 @@ impl KeyMaterial {
                     mldsa: parse_mldsa44_public_key(pq.unwrap())?,
                 })
             }
+            Algorithm::P384 => {
+                let (x, y) = p384_words(key)?;
+                Self::P384(P384PublicMaterial { x, y })
+            }
+            Algorithm::HybridP384Slhdsa => {
+                let (x, y) = p384_words(key)?;
+                Self::HybridP384Slhdsa(HybridP384SlhDsaPublicMaterial {
+                    x,
+                    y,
+                    slhdsa: slhdsa_words(pq.unwrap())?,
+                })
+            }
+            Algorithm::HybridP384Mldsa => {
+                let (x, y) = p384_words(key)?;
+                Self::HybridP384Mldsa(HybridP384MlDsa44PublicMaterial {
+                    x,
+                    y,
+                    mldsa: parse_mldsa44_public_key(pq.unwrap())?,
+                })
+            }
         })
     }
 
@@ -458,6 +540,9 @@ impl KeyMaterial {
             Self::HybridP256Slhdsa(m) => m.fingerprint_sha256(),
             Self::Mldsa(m) => m.fingerprint_sha256(),
             Self::HybridP256Mldsa(m) => m.fingerprint_sha256(),
+            Self::P384(m) => m.fingerprint_sha256(),
+            Self::HybridP384Slhdsa(m) => m.fingerprint_sha256(),
+            Self::HybridP384Mldsa(m) => m.fingerprint_sha256(),
         }
     }
 }
@@ -482,24 +567,14 @@ pub(crate) fn rsa_pkcs1_der<const N: usize>(e: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// Test P-256 public key (SPKI PEM).
-    const P256_SPKI_PEM: &str = "-----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBYAk4OZX3K0yh4j6950NlUpCQlwZ
-M97unt4Q7HG36ecljO7J3mFVWaraKzXTjM7oGqPNkKpVQg7CIcHZ6MRsaA==
------END PUBLIC KEY-----
-";
+    /// Generated test public keys, shared with the CLI tests.
+    const P256_SPKI_PEM: &str = include_str!("../testdata/keys/p256.pem");
+    const P384_SPKI_PEM: &str = include_str!("../testdata/keys/p384.pem");
+    const MLDSA44_SPKI_PEM: &str = include_str!("../testdata/keys/mldsa44.pem");
 
-    /// Test SLH-DSA-SHA2-128s public key, as raw PEM and
-    /// as SPKI PEM (the same key).
-    const SLHDSA_RAW_PEM: &str = "-----BEGIN RAW:SPHINCS+_SHA2_128s_simple PUBLIC KEY-----
-szRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS88M=
------END RAW:SPHINCS+_SHA2_128s_simple PUBLIC KEY-----
-";
-    const SLHDSA_SPKI_PEM: &str = "-----BEGIN PUBLIC KEY-----
-MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
-88M=
------END PUBLIC KEY-----
-";
+    /// The same SLH-DSA-SHA2-128s public key, as raw PEM and as SPKI PEM.
+    const SLHDSA_RAW_PEM: &str = include_str!("../testdata/keys/slhdsa128s.raw.pem");
+    const SLHDSA_SPKI_PEM: &str = include_str!("../testdata/keys/slhdsa128s.pem");
 
     /// Wraps a PKCS#1 key in an SPKI envelope with a dummy AlgorithmIdentifier.
     fn rsa_spki_der(pkcs1: &[u8]) -> Vec<u8> {
@@ -545,12 +620,35 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
     #[test]
     fn test_le_words_packs_least_significant_word_first() {
         let be: [u8; 32] = core::array::from_fn(|i| i as u8);
-        let words = le_words(&be);
+        let words: [u32; 8] = le_words(&be);
         // The least significant 32 bits of the integer are its last four BE bytes.
         assert_eq!(words[0], 0x1c1d_1e1f);
         assert_eq!(words[7], 0x0001_0203);
         // Round-trips through the byte form used on the SIGC wire.
         assert_eq!(words_of(&le_bytes(&be)), words);
+
+        // 48-byte (P-384) integers pack into twelve words the same way.
+        let be: [u8; 48] = core::array::from_fn(|i| i as u8);
+        let words: [u32; 12] = le_words(&be);
+        assert_eq!(words[0], 0x2c2d_2e2f);
+        assert_eq!(words[11], 0x0001_0203);
+    }
+
+    #[test]
+    fn test_der_signature_left_pads_to_scalar_size() {
+        // SEQUENCE { INTEGER 0x01, INTEGER 0x00ff } (the 0x00 is DER sign padding).
+        let der = [0x30, 0x07, 0x02, 0x01, 0x01, 0x02, 0x02, 0x00, 0xff];
+        let (r, s) = parse_der_signature::<48>(&der).unwrap();
+        assert_eq!(r[..47], [0u8; 47]);
+        assert_eq!(r[47], 0x01);
+        assert_eq!(s[..47], [0u8; 47]);
+        assert_eq!(s[47], 0xff);
+        // A 33-byte scalar fits a 48-byte field but not a 32-byte one.
+        let mut long = vec![0x30, 0x26, 0x02, 0x21];
+        long.extend_from_slice(&[0x7f; 33]);
+        long.extend_from_slice(&[0x02, 0x01, 0x01]);
+        assert!(parse_der_signature::<32>(&long).is_none());
+        assert!(parse_der_signature::<48>(&long).is_some());
     }
 
     #[test]
@@ -565,9 +663,9 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
         raw_65.extend_from_slice(&raw_64);
         assert_eq!(parse_p256_public_key(&raw_65).unwrap(), (x, y));
 
-        // A real SPKI PEM: x starts 0x0580 24e0 (see the DER dump of the same key).
+        // A real SPKI PEM: x starts 0x07f9 fa50 (see the DER dump of the same key).
         let (x, _) = parse_p256_public_key(P256_SPKI_PEM.as_bytes()).unwrap();
-        assert_eq!(x[..4], [0x05, 0x80, 0x24, 0xe0]);
+        assert_eq!(x[..4], [0x07, 0xf9, 0xfa, 0x50]);
 
         // Trailing bytes after an otherwise valid SPKI DER are rejected.
         let mut spki_with_trailer = decode_pem(P256_SPKI_PEM.as_bytes()).unwrap();
@@ -587,7 +685,40 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
         wrong_curve.extend_from_slice(&raw_65);
         assert!(parse_p256_public_key(&wrong_curve).is_err());
 
+        // A P-384 key is rejected, as PEM and as a 96-byte raw key.
+        assert!(parse_p256_public_key(P384_SPKI_PEM.as_bytes()).is_err());
+        assert!(parse_p256_public_key(&[0x11u8; P384_PUBLIC_KEY_LEN]).is_err());
+
         assert!(parse_p256_public_key(&[0u8; 8]).is_err());
+    }
+
+    #[test]
+    fn test_p384_key_parsing() {
+        let mut raw_96 = vec![0x11u8; 48];
+        raw_96.extend_from_slice(&[0x22u8; 48]);
+        let (x, y) = parse_p384_public_key(&raw_96).unwrap();
+        assert_eq!(x, [0x11u8; 48]);
+        assert_eq!(y, [0x22u8; 48]);
+
+        let mut raw_97 = vec![0x04u8];
+        raw_97.extend_from_slice(&raw_96);
+        assert_eq!(parse_p384_public_key(&raw_97).unwrap(), (x, y));
+
+        // A real SPKI PEM: x starts 0x31e7 ff3e (see the DER dump of the same key).
+        let (x, _) = parse_p384_public_key(P384_SPKI_PEM.as_bytes()).unwrap();
+        assert_eq!(x[..4], [0x31, 0xe7, 0xff, 0x3e]);
+
+        // Trailing bytes after an otherwise valid SPKI DER are rejected.
+        let mut spki_with_trailer = decode_pem(P384_SPKI_PEM.as_bytes()).unwrap();
+        spki_with_trailer.push(0x00);
+        assert!(parse_p384_public_key(&spki_with_trailer).is_err());
+
+        // A P-256 key is rejected, as PEM and as a 64-byte raw key.
+        assert!(parse_p384_public_key(P256_SPKI_PEM.as_bytes()).is_err());
+        assert!(parse_p384_public_key(&raw_96[..P256_PUBLIC_KEY_LEN]).is_err());
+
+        assert!(parse_p384_public_key(&raw_96[..95]).is_err());
+        assert!(parse_p384_public_key(&[0u8; 8]).is_err());
     }
 
     #[test]
@@ -612,7 +743,7 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
         let from_raw_pem = parse_slhdsa128s_public_key(SLHDSA_RAW_PEM.as_bytes()).unwrap();
         let from_spki_pem = parse_slhdsa128s_public_key(SLHDSA_SPKI_PEM.as_bytes()).unwrap();
         assert_eq!(from_raw_pem, from_spki_pem);
-        assert_eq!(from_raw_pem[..3], [0xb3, 0x34, 0x42]);
+        assert_eq!(from_raw_pem[..3], [0x5a, 0x7c, 0x1a]);
         assert_eq!(
             parse_slhdsa128s_public_key(&from_raw_pem).unwrap(),
             from_raw_pem
@@ -667,6 +798,32 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
         padded.extend_from_slice(&[0xff; 32]);
         padded.extend_from_slice(&[0x02, 0x01, 0x02]);
         assert_eq!(parse_p256_signature(&padded).unwrap().0, [0xff; 32]);
+    }
+
+    #[test]
+    fn test_p384_signature_parsing() {
+        let mut raw_sig = vec![0x33u8; 48];
+        raw_sig.extend_from_slice(&[0x44u8; 48]);
+        let (r, s) = parse_p384_signature(&raw_sig).unwrap();
+        assert_eq!(r, [0x33u8; 48]);
+        assert_eq!(s, [0x44u8; 48]);
+
+        // DER INTEGERs are left-padded to 48 bytes, and a sign pad is dropped.
+        let mut der = vec![0x30, 0x36, 0x02, 0x31, 0x00];
+        der.extend_from_slice(&[0xff; 48]);
+        der.extend_from_slice(&[0x02, 0x01, 0x02]);
+        let (r, s) = parse_p384_signature(&der).unwrap();
+        assert_eq!(r, [0xff; 48]);
+        assert_eq!(s[..47], [0u8; 47]);
+        assert_eq!(s[47], 0x02);
+
+        // A 49-byte scalar does not fit.
+        let mut long = vec![0x30, 0x36, 0x02, 0x31];
+        long.extend_from_slice(&[0x7f; 49]);
+        long.extend_from_slice(&[0x02, 0x01, 0x01]);
+        assert!(parse_p384_signature(&long).is_err());
+
+        assert!(parse_p384_signature(&raw_sig[..P256_SIGNATURE_LEN]).is_err());
     }
 
     #[test]
@@ -732,6 +889,40 @@ MDAwCwYJYIZIAWUDBAMjAyEAszRCBKbhiZP2Hu/mtVAvQTdyraaLL9+cqDB6gKhS
                 mldsa: pq,
             }
             .fingerprint_sha256()
+        );
+    }
+
+    /// Expected fingerprints are SHA2-256 over the little-endian `x || y`
+    /// (then the ML-DSA-44 key bytes for the hybrid), computed independently.
+    #[test]
+    fn test_p384_fingerprint_goldens() {
+        let fingerprint = |algorithm, bytes| {
+            to_hex(
+                &KeyMaterial::parse(algorithm, bytes)
+                    .unwrap()
+                    .fingerprint_sha256(),
+            )
+        };
+        let ec = P384_SPKI_PEM.as_bytes();
+        assert_eq!(
+            fingerprint(Algorithm::P384, KeyBytes::Single(ec)),
+            "3edcc20f3fd178a47c33309250a8fb8c6385c2d1da004c521f6b768489860178"
+        );
+        let pq = MLDSA44_SPKI_PEM.as_bytes();
+        assert_eq!(
+            fingerprint(Algorithm::HybridP384Mldsa, KeyBytes::Hybrid { ec, pq }),
+            "f9d4d9a2e3020b3b7b797a1a31d982702189ee6168868109346a38d90723b68f"
+        );
+
+        // A P-256 key is not a P-384 key.
+        let p256 = P256_SPKI_PEM.as_bytes();
+        assert!(KeyMaterial::parse(Algorithm::P384, KeyBytes::Single(p256)).is_err());
+        assert!(
+            KeyMaterial::parse(
+                Algorithm::HybridP384Mldsa,
+                KeyBytes::Hybrid { ec: p256, pq }
+            )
+            .is_err()
         );
     }
 
