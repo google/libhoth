@@ -45,6 +45,21 @@ cc_library(
 )
 
 cc_library(
+    name = "htool_mauv",
+    srcs = ["htool_mauv.c"],
+    hdrs = ["htool_mauv.h"],
+    deps = [
+        ":htool_header",
+        "//host/protocol:libhoth_status",
+        "//host/protocol:mauv",
+        "//host/protocol:opentitan_boot_svc",
+        "//host/protocol:opentitan_version",
+        "//host/transports:libhoth_device",
+        "//tools/common:htool_cmd",
+    ],
+)
+
+cc_library(
     name = "htool_provisioning",
     srcs = ["htool_provisioning.c"],
     hdrs = ["htool_provisioning.h"],
@@ -245,6 +260,7 @@ cc_library(
         "//host/protocol:key_rotation",
         "//host/protocol:libhoth_status",
         "//host/protocol:mauv",
+        "//host/protocol:opentitan_boot_svc",
         "//host/protocol:opentitan_version",
         "//host/protocol:panic",
         "//host/protocol:payload_info",
@@ -282,6 +298,24 @@ cc_binary(
     name = "htool",
     features = ["fully_static_link_target"],
     deps = [":htool_lib"],
+)
+
+cc_test(
+    name = "htool_mauv_test",
+    srcs = ["htool_mauv_test.cc"],
+    deps = [
+        ":htool_mauv",
+        "//host/protocol:host_cmd",
+        "//host/protocol:mauv",
+        "//host/protocol:opentitan_boot_svc",
+        "//host/protocol:opentitan_version",
+        "//host/protocol/test:libhoth_device_mock",
+        "//host/transports:libhoth_device",
+        "//tools/common:htool_cmd",
+        "//tools/htool/test:test_util",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
 )
 
 cc_test(

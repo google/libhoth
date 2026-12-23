@@ -18,7 +18,10 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstring>
+#include <vector>
 
+#include "protocol/host_cmd.h"
 #include "protocol/test/libhoth_device_mock.h"
 
 using ::testing::_;
@@ -52,4 +55,65 @@ TEST_F(LibHothTest, update_mauv_too_large) {
   EXPECT_EQ(libhoth_update_mauv(&hoth_dev_, record, sizeof(record)),
             LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
                                   LIBHOTH_ERR_INVALID_PARAMETER));
+}
+
+TEST_F(LibHothTest, update_mauv_rejects_null_record) {
+  EXPECT_CALL(mock_, send).Times(0);
+  EXPECT_EQ(libhoth_update_mauv(&hoth_dev_, nullptr, 0),
+            LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                                  LIBHOTH_ERR_INVALID_PARAMETER));
+}
+
+TEST_F(LibHothTest, update_mauv_signed_record_is_sent_unchanged) {
+  std::vector<uint8_t> record(4096);
+  for (size_t i = 0; i < record.size(); i++) {
+    record[i] = static_cast<uint8_t>(i * 7);
+  }
+  std::memcpy(record.data(), MAUV_SIGNED_RECORD_MAGIC, 4);
+
+  std::vector<uint8_t> sent_record;
+  EXPECT_CALL(mock_, send(_, UsesCommand(0x3E57), _))
+      .WillOnce([&](struct libhoth_device*, const void* request,
+                    size_t request_size) {
+        const uint8_t* payload = static_cast<const uint8_t*>(request) +
+                                 sizeof(struct hoth_host_request);
+        sent_record.assign(payload,
+                           static_cast<const uint8_t*>(request) + request_size);
+        return LIBHOTH_OK;
+      });
+  EXPECT_CALL(mock_, receive)
+      .WillOnce(DoAll(CopyResp(record.data(), 0), Return(LIBHOTH_OK)));
+
+  EXPECT_EQ(libhoth_update_mauv(&hoth_dev_, record.data(), record.size()),
+            HOTH_SUCCESS);
+  EXPECT_EQ(sent_record, record);
+}
+
+TEST_F(LibHothTest, update_mauv_signed_record_accepts_max_size) {
+  std::vector<uint8_t> record(MAUV_SIGNED_RECORD_MAX_SIZE, 0xa5);
+  std::memcpy(record.data(), MAUV_SIGNED_RECORD_MAGIC, 4);
+
+  EXPECT_CALL(mock_, send(_, UsesCommand(0x3E57), _))
+      .WillOnce(Return(LIBHOTH_OK));
+  EXPECT_CALL(mock_, receive)
+      .WillOnce(DoAll(CopyResp(record.data(), 0), Return(LIBHOTH_OK)));
+
+  EXPECT_EQ(libhoth_update_mauv(&hoth_dev_, record.data(), record.size()),
+            HOTH_SUCCESS);
+}
+
+TEST_F(LibHothTest, update_mauv_signed_record_rejects_bad_size) {
+  EXPECT_CALL(mock_, send).Times(0);
+  const libhoth_error expected =
+      LIBHOTH_ERR_CONSTRUCT(HOTH_CTX_CMD_EXEC, HOTH_HOST_SPACE_LIBHOTH,
+                            LIBHOTH_ERR_INVALID_PARAMETER);
+
+  std::vector<uint8_t> record(MAUV_SIGNED_RECORD_MAX_SIZE + 4, 0);
+  std::memcpy(record.data(), MAUV_SIGNED_RECORD_MAGIC, 4);
+  // Too large.
+  EXPECT_EQ(libhoth_update_mauv(&hoth_dev_, record.data(), record.size()),
+            expected);
+  // Not a multiple of 4.
+  EXPECT_EQ(libhoth_update_mauv(&hoth_dev_, record.data(), 1022), expected);
+  EXPECT_EQ(libhoth_update_mauv(&hoth_dev_, record.data(), 6), expected);
 }
