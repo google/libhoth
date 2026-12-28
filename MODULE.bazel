@@ -113,6 +113,12 @@ crate.spec(
     version = "1.13.0",
 )
 crate.spec(
+    default_features = False,
+    package = "zeroize",
+    repositories = ["crates_libhoth_nostd"],
+    version = "=1.8.1",
+)
+crate.spec(
     package = "argh",
     repositories = ["crates_libhoth"],
     version = "0.1.13",
