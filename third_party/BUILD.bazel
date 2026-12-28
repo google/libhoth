@@ -75,6 +75,11 @@ alias(
 )
 
 alias(
+    name = "zeroize",
+    actual = "@crates_libhoth_nostd//:zeroize",
+)
+
+alias(
     name = "difflib",
     actual = "@crates_libhoth//:difflib",
 )
