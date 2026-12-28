@@ -49,6 +49,12 @@ crate.spec(
     repositories = ["crates_libhoth_nostd"],
     version = "0.4.3",
 )
+crate.annotation(
+    crate = "aligned",
+    patch_args = ["-p1"],
+    patches = ["//:patches/aligned.patch"],
+    repositories = ["crates_libhoth_nostd"],
+)
 crate.spec(
     features = [
         "io-util",
