@@ -15,11 +15,11 @@
 //! [`SecureSpiFlash`]: borrows a [`SpiFlash`] and binds its verified [`FlashVendor`].
 
 use crate::config::FlashVendor;
-use mutask_flash_spi::SpiFlash;
-use mutask_spi::SpiHost;
-use mutask_types::error::ErrorCode;
+use openprot_flash_spi::SpiFlash;
+use openprot_spi::SpiHost;
+use openprot_error::ErrorCode;
 
-/// Borrows a [`mutask_flash_spi::SpiFlash`] after verifying an allowlisted ASP-capable JEDEC ID.
+/// Borrows a [`openprot_flash_spi::SpiFlash`] after verifying an allowlisted ASP-capable JEDEC ID.
 pub struct SecureSpiFlash<'a, S: SpiHost> {
     pub(crate) flash: &'a SpiFlash<S>,
     pub(crate) vendor: FlashVendor,
@@ -64,10 +64,10 @@ mod test {
     use crate::macronix::JEDEC_ID_MX66L1G45G;
     use crate::registers::OP_RDSR;
     use core::num::NonZero;
-    use mutask_flash_spi::SfCmd;
-    use mutask_flash_spi::SpiFlashConfig;
-    use mutask_spi_fake::FakeSpiHost;
-    use mutask_types::error::FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE;
+    use openprot_flash_spi::SfCmd;
+    use openprot_flash_spi::SpiFlashConfig;
+    use openprot_spi_fake::FakeSpiHost;
+    use openprot_error::FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE;
 
     const OP_READ_JEDEC_ID: u8 = 0x9F;
 

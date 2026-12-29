@@ -22,14 +22,14 @@ use crate::micron::FlagStatusRegister;
 use crate::micron::OP_CLFSR_MICRON;
 use crate::micron::OP_RDFSR_MICRON;
 use crate::registers::*;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
-use mutask_types::error::FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER;
-use mutask_types::error::FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT;
-use mutask_types::error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
-use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
-use mutask_types::error::FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH;
-use mutask_types::error::FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
+use openprot_error::FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER;
+use openprot_error::FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT;
+use openprot_error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
+use openprot_error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
+use openprot_error::FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH;
+use openprot_error::FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED;
 
 fn passulk_frame(pwd: &[u8; 8]) -> [u8; 9] {
     let mut frame = [0u8; 9];

@@ -18,7 +18,7 @@ use super::mocks::*;
 use crate::config::FlashVendor;
 use crate::macronix::OP_RDSCUR;
 use crate::registers::*;
-use mutask_types::error::ErrorCode;
+use openprot_error::ErrorCode;
 
 #[test]
 fn test_wait_for_busy_to_clear_polls_wip() {

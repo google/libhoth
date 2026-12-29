@@ -18,10 +18,10 @@ use crate::macronix::JEDEC_ID_MX66L1G45G;
 use crate::micron::JEDEC_ID_MT25QL01G;
 use crate::micron::JEDEC_ID_MT25QL256;
 use crate::micron::supports_asp;
-use mutask_flash_spi::SpiFlash;
-use mutask_spi::SpiHost;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE;
+use openprot_flash_spi::SpiFlash;
+use openprot_spi::SpiHost;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_SECURITY_UNKNOWN_DEVICE;
 
 /// Supported ASP-capable SPI NOR flash families verified by JEDEC ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +58,9 @@ impl FlashVendor {
 mod test {
     use super::*;
     use core::num::NonZero;
-    use mutask_flash_spi::SfCmd;
-    use mutask_flash_spi::SpiFlashConfig;
-    use mutask_spi_fake::FakeSpiHost;
+    use openprot_flash_spi::SfCmd;
+    use openprot_flash_spi::SpiFlashConfig;
+    use openprot_spi_fake::FakeSpiHost;
 
     const OP_READ_JEDEC_ID: u8 = 0x9F;
 

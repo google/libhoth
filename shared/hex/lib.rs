@@ -26,7 +26,7 @@
 /// Example:
 ///
 /// ```
-/// use mutask_hex::HexDisplay;
+/// use openprot_hex::HexDisplay;
 ///
 /// let data = &[0xba, 0x5e, 0xba, 0x11];
 /// assert_eq!(format!("{}", HexDisplay(data)), "ba5eba11");

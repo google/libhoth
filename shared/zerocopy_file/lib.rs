@@ -89,7 +89,7 @@ pub fn zerocopy_write_file<S: Immutable + IntoBytes>(path: &Path, value: &S) -> 
 
 #[cfg(test)]
 mod test {
-    use mutask_temp_dir::TempDir;
+    use openprot_temp_dir::TempDir;
 
     use super::*;
 
@@ -125,7 +125,7 @@ mod test {
         std::fs::write(&file_path, [0x01, 0x02, 0x03, 0x04]).unwrap();
         temp_dir.assert_error(
             zerocopy_read_file::<TestStruct>(&file_path),
-            "while reading mutask_zerocopy_file::test::test::TestStruct from file \"$TEMP/test_struct.bin\": failed to fill whole buffer",
+            "while reading openprot_zerocopy_file::test::test::TestStruct from file \"$TEMP/test_struct.bin\": failed to fill whole buffer",
         );
 
         // Test with a file that's too large
@@ -136,7 +136,7 @@ mod test {
         .unwrap();
         temp_dir.assert_error(
             zerocopy_read_file::<TestStruct>(&file_path),
-            "while reading mutask_zerocopy_file::test::test::TestStruct from file \"$TEMP/test_struct.bin\": file is larger than expected (expected 8 bytes)",
+            "while reading openprot_zerocopy_file::test::test::TestStruct from file \"$TEMP/test_struct.bin\": file is larger than expected (expected 8 bytes)",
         );
     }
 }

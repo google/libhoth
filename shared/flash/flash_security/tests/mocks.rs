@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Test fixture built on [`mutask_spi_fake::FakeSpiHost`] and [`crate::SecureSpiFlash`].
+//! Test fixture built on [`openprot_spi_fake::FakeSpiHost`] and [`crate::SecureSpiFlash`].
 
 use crate::SecureSpiFlash;
 use crate::config::FlashVendor;
@@ -30,11 +30,11 @@ use crate::registers::OP_WRPASS;
 use crate::registers::SPB_LOCK_STATUS_UNLOCKED;
 use crate::registers::SR_WIP;
 use core::num::NonZero;
-use mutask_flash_spi::SfCmd;
-use mutask_flash_spi::SpiFlash;
-use mutask_flash_spi::SpiFlashConfig;
-use mutask_spi_fake::FakeSpiHost;
-use mutask_types::error::ErrorCode;
+use openprot_flash_spi::SfCmd;
+use openprot_flash_spi::SpiFlash;
+use openprot_flash_spi::SpiFlashConfig;
+use openprot_spi_fake::FakeSpiHost;
+use openprot_error::ErrorCode;
 
 pub(crate) const SCUR_WPSEL: u8 = SecurityRegister::new().with_wpsel(true).into_bits();
 pub(crate) const SCUR_P_FAIL: u8 = SecurityRegister::new().with_p_fail(true).into_bits();

@@ -31,9 +31,9 @@ use crate::micron::OP_RDFSR_MICRON;
 use crate::micron::WEAR_LEVELING_STATUS_OFF_MICRON;
 use crate::micron::WEAR_LEVELING_STATUS_ON_MICRON;
 use crate::registers::*;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
-use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
+use openprot_error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
 
 const SPB_TEST_ADDR_A: u32 = 0x0001_0000;
 const SPB_TEST_ADDR_B: u32 = 0x0002_0000;

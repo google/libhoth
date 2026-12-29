@@ -19,12 +19,12 @@ rust_library(
     srcs = [
         "spi.rs",
     ],
-    crate_name = "mutask_spi",
+    crate_name = "openprot_spi",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party:aligned",
-        "@mutask//types",
+        "//shared/error",
     ],
 )
 
@@ -33,12 +33,12 @@ rust_library(
     srcs = [
         "spi_fake.rs",
     ],
-    crate_name = "mutask_spi_fake",
+    crate_name = "openprot_spi_fake",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         ":spi",
-        "@mutask//types",
+        "//shared/error",
     ],
 )
 

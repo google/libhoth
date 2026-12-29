@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 rust_library(
@@ -20,11 +19,11 @@ rust_library(
     srcs = [
         "driver.rs",
     ],
-    crate_name = "mutask_flash_driver",
+    crate_name = "openprot_flash_driver",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
-        "@mutask//types",
+        "//shared/error",
     ],
 )
 
@@ -33,14 +32,14 @@ rust_library(
     srcs = [
         "flash.rs",
     ],
-    crate_name = "mutask_flash",
+    crate_name = "openprot_flash",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         ":flash_driver",
-        "@mutask//contrib/io",
-        "@mutask//subtle",
-        "@mutask//types",
+        "//shared/error",
+        "//shared/io",
+        "//shared/subtle",
     ],
 )
 
@@ -49,13 +48,13 @@ rust_library(
     srcs = [
         "flash_partition.rs",
     ],
-    crate_name = "mutask_flash_partition",
+    crate_name = "openprot_flash_partition",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         ":flash",
-        "@mutask//subtle",
-        "@mutask//types",
+        "//shared/error",
+        "//shared/subtle",
     ],
 )
 
@@ -75,43 +74,11 @@ rust_test(
 )
 
 rust_library(
-    name = "flash_ipc",
-    srcs = [
-        "flash_ipc.rs",
-    ],
-    crate_name = "mutask_flash_ipc",
-    edition = "2024",
-    proc_macro_deps = [
-        "//third_party:zerocopy_derive",
-    ],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":flash",
-        "//third_party:zerocopy",
-        "@mutask//subtle",
-        "@mutask//types",
-        "@mutask//userlib",
-    ],
-)
-
-cc_library(
-    name = "flash_ipc_c",
-    srcs = ["flash_ipc.c"],
-    hdrs = ["flash_ipc.h"],
-    include_prefix = "mutask/contrib/flash",
-    visibility = ["//visibility:public"],
-    deps = [
-        "@mutask//error:errors_c_bindings",
-        "@mutask//userlib:lib_c",
-    ],
-)
-
-rust_library(
     name = "sfdp",
     srcs = [
         "sfdp.rs",
     ],
-    crate_name = "mutask_sfdp",
+    crate_name = "openprot_sfdp",
     edition = "2024",
     proc_macro_deps = [
         "//third_party:bitfield_struct",
@@ -119,9 +86,10 @@ rust_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        "//contrib/io",
+        "//shared/error",
+        "//shared/io",
+        "//shared/time",
         "//third_party:zerocopy",
-        "//types",
     ],
 )
 
@@ -136,7 +104,7 @@ rust_library(
     srcs = [
         "flash_spi.rs",
     ],
-    crate_name = "mutask_flash_spi",
+    crate_name = "openprot_flash_spi",
     edition = "2024",
     proc_macro_deps = [
         "//third_party:bitfield_struct",
@@ -146,12 +114,12 @@ rust_library(
     deps = [
         ":flash",
         ":sfdp",
+        "//shared/error",
+        "//shared/io",
+        "//shared/spi",
+        "//shared/subtle",
         "//third_party:aligned",
         "//third_party:zerocopy",
-        "@mutask//contrib/io",
-        "@mutask//contrib/spi",
-        "@mutask//subtle",
-        "@mutask//types",
     ],
 )
 
@@ -160,14 +128,14 @@ rust_test(
     crate = ":flash_spi",
     edition = "2024",
     deps = [
-        "@mutask//contrib/spi:spi_fake",
+        "//shared/spi:spi_fake",
     ],
 )
 
 rust_library(
     name = "flash_security",
     srcs = glob(["flash_security/**/*.rs"]),
-    crate_name = "mutask_flash_security",
+    crate_name = "openprot_flash_security",
     crate_root = "flash_security/flash_security.rs",
     edition = "2024",
     proc_macro_deps = [
@@ -177,10 +145,10 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         ":flash_spi",
+        "//shared/error",
+        "//shared/spi",
         "//third_party:zerocopy",
         "//third_party:zeroize",
-        "@mutask//contrib/spi",
-        "@mutask//types",
     ],
 )
 
@@ -189,7 +157,7 @@ rust_test(
     crate = ":flash_security",
     edition = "2024",
     deps = [
-        "@mutask//contrib/spi:spi_fake",
+        "//shared/spi:spi_fake",
     ],
 )
 
@@ -198,13 +166,13 @@ rust_library(
     srcs = [
         "flash_fake.rs",
     ],
-    crate_name = "mutask_flash_fake",
+    crate_name = "openprot_flash_fake",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         ":flash",
-        "@mutask//subtle",
-        "@mutask//types",
+        "//shared/error",
+        "//shared/subtle",
     ],
 )
 
@@ -218,14 +186,14 @@ rust_library(
     name = "flash_instrumentalized",
     testonly = True,
     srcs = ["flash_instrumentalized.rs"],
-    crate_name = "mutask_flash_instrumentalized",
+    crate_name = "openprot_flash_instrumentalized",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
         ":flash",
         ":flash_fake",
-        "@mutask//subtle",
-        "@mutask//types",
+        "//shared/error",
+        "//shared/subtle",
     ],
 )
 
@@ -233,25 +201,4 @@ rust_test(
     name = "flash_instrumentalized_test",
     crate = ":flash_instrumentalized",
     edition = "2024",
-)
-
-rust_test(
-    name = "flash_ipc_test",
-    srcs = [
-        "flash_ipc.rs",
-    ],
-    edition = "2024",
-    proc_macro_deps = [
-        "//third_party:zerocopy_derive",
-    ],
-    deps = [
-        ":flash",
-        ":flash_fake",
-        # FIXME: Replace the usage of userlib_mock.
-        # This only works here because there are no transitive dependencies on the real userlib.
-        "//testlib:userlib_mock",
-        "//third_party:zerocopy",
-        "@mutask//subtle",
-        "@mutask//types",
-    ],
 )

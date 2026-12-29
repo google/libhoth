@@ -16,11 +16,11 @@
 
 use core::num::NonZero;
 
-use mutask_types::error::ErrorCode;
+use openprot_error::ErrorCode;
 
 /// A low level flash driver interface typically used to expose internal
 /// microcontroller flash. Application code should not use this interface
-/// directly, preferring to use [`mutask_flash::BlockingFlash`] wrapper that
+/// directly, preferring to use [`openprot_flash::BlockingFlash`] wrapper that
 /// provides a higher-level interface.
 pub trait FlashDriver {
     /// The size of erase pages.

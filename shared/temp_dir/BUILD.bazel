@@ -18,7 +18,7 @@ rust_library(
     name = "temp_dir",
     testonly = 1,
     srcs = ["temp_dir.rs"],
-    crate_name = "mutask_temp_dir",
+    crate_name = "openprot_temp_dir",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [

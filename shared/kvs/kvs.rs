@@ -15,8 +15,8 @@
 #![no_std]
 
 use core::ops::Deref;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::{self};
+use openprot_error::ErrorCode;
+use openprot_error as error;
 
 /// A wrapper for a KVS key that enforces length constraints.
 ///

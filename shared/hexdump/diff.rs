@@ -189,8 +189,8 @@ pub fn assert_eq(a: &[u8], b: &[u8]) {
 mod test {
     use std::array;
 
-    use crate as mutask_hexdump;
-    use mutask_hexdump::HexDiff;
+    use crate as openprot_hexdump;
+    use openprot_hexdump::HexDiff;
 
     #[test]
     pub fn test_diff_one_byte() {
@@ -319,8 +319,8 @@ mod test {
 
     #[test]
     pub fn test_assert_eq_passes() {
-        mutask_hexdump::assert_eq(b"", b"");
-        mutask_hexdump::assert_eq(b"Hello", b"Hello");
+        openprot_hexdump::assert_eq(b"", b"");
+        openprot_hexdump::assert_eq(b"Hello", b"Hello");
     }
 
     #[test]
@@ -329,7 +329,7 @@ mod test {
                                +++ b\n\
                                -00000000  48 65 6c 6c 6f")]
     pub fn test_assert_eq_fails() {
-        mutask_hexdump::assert_eq(b"Hello", b"Hellp");
+        openprot_hexdump::assert_eq(b"Hello", b"Hellp");
     }
 
     #[test]
@@ -337,7 +337,7 @@ mod test {
         +00001f30  01 01 01 01 01 01 01 01  01 01 01 01 01 01 01 01  |................|\n\
         <remaining diff truncated due to exceeding line limit>\n")]
     pub fn test_assert_eq_truncates() {
-        mutask_hexdump::assert_eq(&[0; 0x2000], &[1; 0x2000]);
+        openprot_hexdump::assert_eq(&[0; 0x2000], &[1; 0x2000]);
     }
 
     #[test]

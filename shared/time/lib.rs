@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#![cfg_attr(not(test), no_std)]
+
 use core::ops::Add;
 use core::ops::Div;
 use core::ops::Mul;

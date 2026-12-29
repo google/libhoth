@@ -25,8 +25,8 @@ pub fn runfiles() -> &'static Runfiles {
 
 /// Resolves the absolute path to a runfile.
 ///  
-/// For example, if `@mutask//app/example:example_dist` is a data dependency of your
-/// crate, then `rlocation!("mutask/app/example/example_dist.elf")` will return
+/// For example, if `@libhoth//shared/runfiles:lib.rs` is a data dependency of your
+/// crate, then `rlocation!("libhoth/shared/runfiles/lib.rs")` will return
 /// the path to this file.
 #[macro_export]
 macro_rules! rlocation {
@@ -40,8 +40,8 @@ macro_rules! rlocation {
 
 /// Reads the contents of a runfile into a `Vec<u8>`.
 ///
-/// For example, if `@mutask//app/example:example_dist` is a data dependency of
-/// your crate, then `runfile_bytes!("mutask/app/example/example_dist.elf")`
+/// For example, if `@libhoth//shared/runfiles:lib.rs` is a data dependency of
+/// your crate, then `runfile_bytes!("libhoth/shared/runfiles/lib.rs")`
 /// will return the contents of this file.
 #[macro_export]
 macro_rules! runfile_bytes {
@@ -69,13 +69,13 @@ mod tests {
 
     #[test]
     fn test_rlocation() {
-        let path = rlocation!("mutask/contrib/runfiles/lib.rs");
+        let path = rlocation!("libhoth/shared/runfiles/lib.rs");
         assert!(path.exists());
     }
 
     #[test]
     fn test_runfile_bytes() {
-        let bytes = runfile_bytes!("mutask/contrib/runfiles/lib.rs");
+        let bytes = runfile_bytes!("libhoth/shared/runfiles/lib.rs");
         assert!(!bytes.is_empty());
     }
 }

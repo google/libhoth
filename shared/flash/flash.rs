@@ -16,14 +16,14 @@
 
 use core::cmp::min;
 use core::num::NonZero;
-use mutask_flash_driver::FlashDriver;
-use mutask_io::RandomRead;
-use mutask_subtle::PowerOf2Usize;
-use mutask_types::Blocking;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
-use mutask_types::error::FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED;
-use mutask_types::error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
+use openprot_flash_driver::FlashDriver;
+use openprot_io::RandomRead;
+use openprot_subtle::PowerOf2Usize;
+use openprot_io::Blocking;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
+use openprot_error::FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED;
+use openprot_error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
 
 pub trait Flash {
     type Error: From<ErrorCode>;

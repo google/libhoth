@@ -12,10 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#![cfg_attr(not(test), no_std)]
+
 use core::num::NonZero;
 
+#[cfg(feature = "ufmt")]
 use ufmt::uDebug;
+#[cfg(feature = "ufmt")]
 use ufmt::uDisplay;
+#[cfg(feature = "ufmt")]
 use ufmt::uwrite;
 
 #[derive(Eq, PartialEq, Clone, Copy)]
@@ -76,6 +81,7 @@ impl From<ErrorCode> for usize {
         usize::try_from(u32::from(value)).unwrap()
     }
 }
+#[cfg(feature = "ufmt")]
 impl uDisplay for ErrorCode {
     #[inline(never)]
     fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
@@ -85,6 +91,7 @@ impl uDisplay for ErrorCode {
         uwrite!(f, "0x{:x}", self.0.get())
     }
 }
+#[cfg(feature = "ufmt")]
 impl uDebug for ErrorCode {
     #[inline(always)]
     fn fmt<W>(&self, f: &mut ufmt::Formatter<'_, W>) -> Result<(), W::Error>
@@ -385,18 +392,33 @@ mod test {
         assert_eq!(u32::from(KERN_FAULT_VM_INDEX_OUT_OF_BOUNDS), 0x78b8_0000,);
     }
 
-    #[test]
-    fn test_udisplay() {
-        let mut buf = mutask_trace::Buffer::<20>::new();
-        uwrite!(&mut buf, "{}", IO_GENERIC_READ_OUT_OF_BOUNDS).unwrap();
-        assert_eq!(buf.as_bytes(), b"0x89c70001")
+    #[cfg(feature = "ufmt")]
+    struct StrWriter(String);
+
+    #[cfg(feature = "ufmt")]
+    impl ufmt::uWrite for StrWriter {
+        type Error = core::convert::Infallible;
+
+        fn write_str(&mut self, s: &str) -> Result<(), Self::Error> {
+            self.0.push_str(s);
+            Ok(())
+        }
     }
 
+    #[cfg(feature = "ufmt")]
+    #[test]
+    fn test_udisplay() {
+        let mut buf = StrWriter(String::new());
+        uwrite!(&mut buf, "{}", IO_GENERIC_READ_OUT_OF_BOUNDS).unwrap();
+        assert_eq!(buf.0, "0x89c70001")
+    }
+
+    #[cfg(feature = "ufmt")]
     #[test]
     fn test_udebug() {
-        let mut buf = mutask_trace::Buffer::<20>::new();
+        let mut buf = StrWriter(String::new());
         uwrite!(&mut buf, "{:?}", IO_GENERIC_READ_OUT_OF_BOUNDS).unwrap();
-        assert_eq!(buf.as_bytes(), b"0x89c70001")
+        assert_eq!(buf.0, "0x89c70001")
     }
 
     #[test]

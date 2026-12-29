@@ -18,10 +18,10 @@ const _: () = assert!(cfg!(target_endian = "little"));
 
 use bitfield_struct::bitfield;
 use core::mem::offset_of;
-use mutask_io::RandomRead;
-use mutask_types::error;
-use mutask_types::error::ErrorCode;
-use mutask_types::time::Nanoseconds;
+use openprot_io::RandomRead;
+use openprot_error as error;
+use openprot_error::ErrorCode;
+use openprot_time::Nanoseconds;
 use zerocopy::FromBytes;
 use zerocopy::FromZeros;
 use zerocopy::Immutable;
@@ -2322,7 +2322,7 @@ mod test {
 
     #[test]
     fn chip_erase_time_to_nanoseconds() {
-        use mutask_types::time::Duration;
+        use openprot_time::Duration;
         assert_eq!(
             Nanoseconds::from(
                 ChipEraseTime::new()
@@ -2414,7 +2414,7 @@ mod test {
 
     #[test]
     fn interval_64us_to_nanoseconds() {
-        use mutask_types::time::Duration;
+        use openprot_time::Duration;
         assert_eq!(
             Nanoseconds::from(Interval64us::new().with_counts_64us(0)),
             Duration::from_micros(64)

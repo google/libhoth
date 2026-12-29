@@ -25,16 +25,16 @@ pub use parse::parse_bytes;
 
 #[cfg(test)]
 mod test {
-    use mutask_golden::assert_eq_golden;
+    use openprot_golden::assert_eq_golden;
     use std::array;
 
-    use crate as mutask_hexdump;
+    use crate as openprot_hexdump;
 
     #[test]
     pub fn all_bytes() {
         let bytes: [u8; 256] = array::from_fn(|i| u8::try_from(i).unwrap());
-        let hex = mutask_hexdump::format(&bytes);
+        let hex = openprot_hexdump::format(&bytes);
         assert_eq_golden!(&hex, "testdata/all_bytes.golden");
-        assert_eq!(&bytes, mutask_hexdump::parse(&hex).unwrap().as_slice())
+        assert_eq!(&bytes, openprot_hexdump::parse(&hex).unwrap().as_slice())
     }
 }

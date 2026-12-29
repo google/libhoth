@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use mutask_spi::SpiHost;
-use mutask_spi::SpiHostExt;
-use mutask_spi::SpiHostFullDuplex;
-use mutask_spi::SpiOpts;
-use mutask_types::error::ErrorCode;
+use openprot_spi::SpiHost;
+use openprot_spi::SpiHostExt;
+use openprot_spi::SpiHostFullDuplex;
+use openprot_spi::SpiOpts;
+use openprot_error::ErrorCode;
 use std::borrow::Cow;
 use std::cell::Ref;
 use std::cell::RefCell;
@@ -264,10 +264,10 @@ impl SpiHostFullDuplex for FakeSpiHost<'_> {
 
 #[cfg(test)]
 mod test {
-    use mutask_spi::SpiHost;
-    use mutask_spi::SpiHostExt;
-    use mutask_spi::SpiHostFullDuplex;
-    use mutask_types::error;
+    use openprot_spi::SpiHost;
+    use openprot_spi::SpiHostExt;
+    use openprot_spi::SpiHostFullDuplex;
+    use openprot_error as error;
 
     use crate::FakeSpiHost;
     use crate::FakeSpiTransfer;
@@ -319,8 +319,8 @@ mod test {
 
     #[test]
     fn test_matching_expectations_exact_req_len_prefetch() {
-        let opts = mutask_spi::SpiOpts {
-            width: mutask_spi::SpiTxnWidth::STANDARD,
+        let opts = openprot_spi::SpiOpts {
+            width: openprot_spi::SpiTxnWidth::STANDARD,
             hold_cs: true,
         };
 
@@ -348,8 +348,8 @@ mod test {
 
     #[test]
     fn test_matching_expectations_exact_req_len_multi_drain() {
-        let opts = mutask_spi::SpiOpts {
-            width: mutask_spi::SpiTxnWidth::STANDARD,
+        let opts = openprot_spi::SpiOpts {
+            width: openprot_spi::SpiTxnWidth::STANDARD,
             hold_cs: true,
         };
 

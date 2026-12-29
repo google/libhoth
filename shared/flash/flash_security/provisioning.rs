@@ -23,11 +23,11 @@ use crate::registers::LOCK_REG_PWDMLB;
 use crate::registers::OP_RDPASS;
 use crate::registers::OP_WRLR;
 use crate::registers::OP_WRPASS;
-use mutask_spi::SpiHost;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
-use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
-use mutask_types::error::FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH;
+use openprot_spi::SpiHost;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
+use openprot_error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
+use openprot_error::FLASH_GENERIC_SECURITY_PASSWORD_MISMATCH;
 use zeroize::Zeroize;
 use zeroize::Zeroizing;
 

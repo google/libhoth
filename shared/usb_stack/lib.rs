@@ -16,15 +16,15 @@
 
 use aligned::A4;
 use aligned::Aligned;
-use mutask_usb_types::DescriptorInfo;
-use mutask_usb_types::DescriptorType;
-use mutask_usb_types::Request;
-use mutask_usb_types::SetupPacket;
-use mutask_usb_types::StringDescriptorRef;
-use mutask_usb_types::StringHandle;
-use mutask_usb_types::driver::UsbDriver;
-use mutask_usb_types::driver::UsbEvent;
-use mutask_usb_types::driver::UsbPacket;
+use openprot_usb_types::DescriptorInfo;
+use openprot_usb_types::DescriptorType;
+use openprot_usb_types::Request;
+use openprot_usb_types::SetupPacket;
+use openprot_usb_types::StringDescriptorRef;
+use openprot_usb_types::StringHandle;
+use openprot_usb_types::driver::UsbDriver;
+use openprot_usb_types::driver::UsbEvent;
+use openprot_usb_types::driver::UsbPacket;
 
 pub trait DescriptorSource {
     const DEVICE_DESC_BYTES: &'static Aligned<A4, [u8]>;
@@ -385,7 +385,7 @@ impl Default for SimpleEp0 {
 pub mod testing {
     use aligned::A4;
     use aligned::Aligned;
-    use mutask_usb_types::driver::UsbPacket;
+    use openprot_usb_types::driver::UsbPacket;
     use zerocopy::IntoBytes;
 
     #[derive(Debug)]
@@ -424,10 +424,10 @@ mod simple_ep0_tests {
     use super::*;
     use aligned::A4;
     use aligned::Aligned;
-    use mutask_usb_types::Request;
-    use mutask_usb_types::SetupPacket;
-    use mutask_usb_types::StringDescriptorRef;
-    use mutask_usb_types::StringHandle;
+    use openprot_usb_types::Request;
+    use openprot_usb_types::SetupPacket;
+    use openprot_usb_types::StringDescriptorRef;
+    use openprot_usb_types::StringHandle;
 
     struct DummyDescriptors;
     impl DescriptorSource for DummyDescriptors {

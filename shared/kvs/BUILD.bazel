@@ -17,11 +17,11 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "kvs",
     srcs = ["kvs.rs"],
-    crate_name = "mutask_kvs",
+    crate_name = "openprot_kvs",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
-        "@mutask//types",
+        "//shared/error",
     ],
 )
 
@@ -29,32 +29,4 @@ rust_test(
     name = "kvs_test",
     crate = ":kvs",
     edition = "2024",
-)
-
-rust_library(
-    name = "kvs_ipc",
-    srcs = ["ipc.rs"],
-    crate_name = "mutask_kvs_ipc",
-    edition = "2024",
-    proc_macro_deps = ["//third_party:zerocopy_derive"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":kvs",
-        "//third_party:zerocopy",
-        "@mutask//types",
-        "@mutask//userlib",
-    ],
-)
-
-rust_test(
-    name = "kvs_ipc_test",
-    srcs = ["ipc.rs"],
-    edition = "2024",
-    proc_macro_deps = ["//third_party:zerocopy_derive"],
-    deps = [
-        ":kvs",
-        "//testlib:userlib_mock",
-        "//third_party:zerocopy",
-        "@mutask//types",
-    ],
 )

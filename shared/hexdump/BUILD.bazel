@@ -17,7 +17,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "hexdump",
     srcs = glob(["*.rs"]),
-    crate_name = "mutask_hexdump",
+    crate_name = "openprot_hexdump",
     edition = "2024",
     visibility = ["//visibility:public"],
 )
@@ -28,6 +28,6 @@ rust_test(
     crate = ":hexdump",
     edition = "2024",
     deps = [
-        "//contrib/golden",
+        "//shared/golden",
     ],
 )

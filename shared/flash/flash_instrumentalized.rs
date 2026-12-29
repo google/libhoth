@@ -16,10 +16,10 @@ use core::cell::RefCell;
 use std::collections::HashMap;
 use std::num::NonZero;
 
-use mutask_flash::Flash;
-use mutask_flash_fake::FlashFake;
-use mutask_subtle::PowerOf2Usize;
-use mutask_types::error::ErrorCode;
+use openprot_flash::Flash;
+use openprot_flash_fake::FlashFake;
+use openprot_subtle::PowerOf2Usize;
+use openprot_error::ErrorCode;
 
 /// A wrapper around a `Flash` implementation that records operations for testing purposes.
 ///

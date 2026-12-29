@@ -70,44 +70,44 @@ pub fn format(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod test {
-    use crate as mutask_hexdump;
+    use crate as openprot_hexdump;
 
     #[test]
     pub fn test_format() {
-        assert_eq!(mutask_hexdump::format(b""), "");
+        assert_eq!(openprot_hexdump::format(b""), "");
         assert_eq!(
-            mutask_hexdump::format(b"H"),
+            openprot_hexdump::format(b"H"),
             "00000000  48                                                |H|\n\
                    00000001\n"
         );
         assert_eq!(
-            mutask_hexdump::format(b"Hello\n "),
+            openprot_hexdump::format(b"Hello\n "),
             "00000000  48 65 6c 6c 6f 0a 20                              |Hello. |\n\
              00000007\n",
         );
         assert_eq!(
-            mutask_hexdump::format(b"Hello\n w"),
+            openprot_hexdump::format(b"Hello\n w"),
             "00000000  48 65 6c 6c 6f 0a 20 77                           |Hello. w|\n\
              00000008\n",
         );
         assert_eq!(
-            mutask_hexdump::format(b"Hello\n wo"),
+            openprot_hexdump::format(b"Hello\n wo"),
             "00000000  48 65 6c 6c 6f 0a 20 77  6f                       |Hello. wo|\n\
              00000009\n",
         );
         assert_eq!(
-            mutask_hexdump::format(b"abcdefghijklmnop"),
+            openprot_hexdump::format(b"abcdefghijklmnop"),
             "00000000  61 62 63 64 65 66 67 68  69 6a 6b 6c 6d 6e 6f 70  |abcdefghijklmnop|\n\
              00000010\n",
         );
         assert_eq!(
-            mutask_hexdump::format(b"abcdefghijklmnopq"),
+            openprot_hexdump::format(b"abcdefghijklmnopq"),
             "00000000  61 62 63 64 65 66 67 68  69 6a 6b 6c 6d 6e 6f 70  |abcdefghijklmnop|\n\
              00000010  71                                                |q|\n\
              00000011\n",
         );
         assert_eq!(
-            mutask_hexdump::format(&[
+            openprot_hexdump::format(&[
                 0x5b, 0x6f, 0xb3, 0x40, 0xf4, 0xea, 0x5d, 0x76, 0x74, 0xe9, 0xeb, 0xc5, 0xcb, 0x40,
                 0x97, 0x35, 0x7f, 0xc9, 0xd0, 0xb2, 0x8c, 0x24, 0xca, 0x24, 0x9e, 0x4c, 0x09, 0x72,
                 0x8c, 0x42, 0xfa, 0xb3, 0x98, 0x7e, 0xc6, 0xd9, 0xb5,

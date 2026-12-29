@@ -20,7 +20,7 @@ rust_library(
         "bounded_size.rs",
         "lib.rs",
     ],
-    crate_name = "mutask_contrib_types",
+    crate_name = "openprot_types",
     edition = "2024",
     visibility = ["//visibility:public"],
 )

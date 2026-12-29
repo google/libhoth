@@ -17,9 +17,9 @@
 
 use crate::device::SecureSpiFlash;
 use bitfield_struct::bitfield;
-use mutask_spi::SpiHost;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
+use openprot_spi::SpiHost;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
 use zerocopy::FromBytes;
 use zerocopy::Immutable;
 use zerocopy::IntoBytes;

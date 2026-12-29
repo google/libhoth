@@ -17,7 +17,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "zerocopy_file",
     srcs = glob(["**/*.rs"]),
-    crate_name = "mutask_zerocopy_file",
+    crate_name = "openprot_zerocopy_file",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
@@ -33,6 +33,6 @@ rust_test(
         "//third_party:zerocopy_derive",
     ],
     deps = [
-        "//contrib/temp_dir",
+        "//shared/temp_dir",
     ],
 )

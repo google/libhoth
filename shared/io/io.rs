@@ -14,8 +14,12 @@
 
 #![no_std]
 
-use mutask_types::error;
-use mutask_types::error::ErrorCode;
+use openprot_error as error;
+use openprot_error::ErrorCode;
+
+pub trait Blocking {
+    fn wait_for_notification(&self);
+}
 
 /// Trait for random access read
 pub trait RandomRead {

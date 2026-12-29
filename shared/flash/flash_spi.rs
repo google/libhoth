@@ -19,27 +19,27 @@ use aligned::Aligned;
 use bitfield_struct::bitfield;
 use core::cmp::min;
 use core::num::NonZero;
-use mutask_sfdp::QuadEnableRequirements;
-use mutask_spi::SpiOpts;
-use mutask_spi::SpiTxnWidth;
-use mutask_subtle::PowerOf2Usize;
+use openprot_sfdp::QuadEnableRequirements;
+use openprot_spi::SpiOpts;
+use openprot_spi::SpiTxnWidth;
+use openprot_subtle::PowerOf2Usize;
 use zerocopy::FromBytes;
 use zerocopy::FromZeros;
 use zerocopy::Immutable;
 use zerocopy::IntoBytes;
 
-use mutask_flash::Flash;
-use mutask_flash::FlashPageSize;
-use mutask_flash::FlashStreamingRead;
-use mutask_io::RandomRead;
-use mutask_sfdp::SfdpReader;
-use mutask_spi::SpiHost;
-use mutask_spi::SpiHostExt;
-use mutask_types::error;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
-use mutask_types::error::FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED;
-use mutask_types::error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
+use openprot_flash::Flash;
+use openprot_flash::FlashPageSize;
+use openprot_flash::FlashStreamingRead;
+use openprot_io::RandomRead;
+use openprot_sfdp::SfdpReader;
+use openprot_spi::SpiHost;
+use openprot_spi::SpiHostExt;
+use openprot_error as error;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
+use openprot_error::FLASH_GENERIC_ERASE_LEN_NOT_PAGE_ALIGNED;
+use openprot_error::FLASH_GENERIC_ERASE_START_NOT_PAGE_ALIGNED;
 
 // TODO: Replace with stronger "byte count" type.
 const KIB: usize = 1024;
@@ -652,14 +652,14 @@ impl AddressingMode {
 
 #[cfg(test)]
 mod test {
-    use mutask_sfdp::AccessProtocol;
-    use mutask_sfdp::BasicFlashParameterTable;
-    use mutask_sfdp::MemoryDensity;
-    use mutask_sfdp::SfdpHeader;
-    use mutask_sfdp::SfdpSignature;
-    use mutask_sfdp::U24;
-    use mutask_spi_fake::FakeSpiHost;
-    use mutask_spi_fake::FakeSpiTransfer;
+    use openprot_sfdp::AccessProtocol;
+    use openprot_sfdp::BasicFlashParameterTable;
+    use openprot_sfdp::MemoryDensity;
+    use openprot_sfdp::SfdpHeader;
+    use openprot_sfdp::SfdpSignature;
+    use openprot_sfdp::U24;
+    use openprot_spi_fake::FakeSpiHost;
+    use openprot_spi_fake::FakeSpiTransfer;
 
     use super::*;
 
@@ -682,7 +682,7 @@ mod test {
             access_protocol: AccessProtocol::LEGACY,
             num_parameter_header: 0, // 0-based => 0 means 1 header
         };
-        const SFDP_PARAMETER_HEADER: mutask_sfdp::ParameterHeader = mutask_sfdp::ParameterHeader {
+        const SFDP_PARAMETER_HEADER: openprot_sfdp::ParameterHeader = openprot_sfdp::ParameterHeader {
             parameter_id_lsb: 0x00,
             major_rev: 1,
             minor_rev: 0,

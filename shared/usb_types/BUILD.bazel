@@ -21,7 +21,7 @@ rust_library(
         "driver.rs",
         "lib.rs",
     ],
-    crate_name = "mutask_usb_types",
+    crate_name = "openprot_usb_types",
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [

@@ -26,7 +26,7 @@ use zerocopy::IntoBytes;
 ///
 /// ```
 /// use aligned::{A4, Aligned};
-/// use mutask_subtle::aligned_bytes;
+/// use openprot_subtle::aligned_bytes;
 ///
 /// let data: [u32; 2] = [0x01020304, 0x05060708];
 /// let aligned_bytes: &Aligned<A4, [u8; 8]> = aligned_bytes::from_u32_array(&data);
@@ -35,7 +35,7 @@ use zerocopy::IntoBytes;
 ///
 /// ```compile_fail
 /// use aligned::{A4, Aligned};
-/// use mutask_subtle::aligned_bytes;
+/// use openprot_subtle::aligned_bytes;
 ///
 /// let data: [u32; 2] = [0x01020304, 0x05060708];
 /// // This will panic at compile time because 7 != 2 * 4.
@@ -58,7 +58,7 @@ pub fn from_u32_array<const NUM_WORDS: usize, const NUM_BYTES: usize>(
 ///
 /// ```
 /// use aligned::{A4, Aligned};
-/// use mutask_subtle::aligned_bytes;
+/// use openprot_subtle::aligned_bytes;
 ///
 /// let mut data: [u32; 2] = [0x01020304, 0x05060708];
 /// let aligned_bytes: &mut Aligned<A4, [u8; 8]> = aligned_bytes::from_u32_array_mut(&mut data);
@@ -69,7 +69,7 @@ pub fn from_u32_array<const NUM_WORDS: usize, const NUM_BYTES: usize>(
 ///
 /// ```compile_fail
 /// use aligned::{A4, Aligned};
-/// use mutask_subtle::aligned_bytes;
+/// use openprot_subtle::aligned_bytes;
 ///
 /// let mut data: [u32; 2] = [0x01020304, 0x05060708];
 /// // This will panic at compile time because 7 != 2 * 4.
@@ -88,7 +88,7 @@ pub fn from_u32_array_mut<const NUM_WORDS: usize, const NUM_BYTES: usize>(
 ///
 /// ```
 /// use aligned::{A4, Aligned};
-/// use mutask_subtle::aligned_bytes;
+/// use openprot_subtle::aligned_bytes;
 ///
 /// let data: &[u32] = &[0x01020304, 0x05060708];
 /// let aligned_bytes: &Aligned<A4, [u8]> = aligned_bytes::from_u32_slice(data);
@@ -104,7 +104,7 @@ pub fn from_u32_slice(buf: &[u32]) -> &Aligned<A4, [u8]> {
 ///
 /// ```
 /// use aligned::{A4, Aligned};
-/// use mutask_subtle::aligned_bytes;
+/// use openprot_subtle::aligned_bytes;
 ///
 /// let mut data: [u32; 2] = [0x01020304, 0x05060708];
 /// let aligned_bytes: &mut Aligned<A4, [u8]> = aligned_bytes::from_u32_slice_mut(&mut data);

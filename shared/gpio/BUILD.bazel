@@ -19,7 +19,7 @@ rust_library(
     srcs = [
         "gpio.rs",
     ],
-    crate_name = "mutask_gpio",
+    crate_name = "openprot_gpio",
     edition = "2024",
     visibility = ["//visibility:public"],
 )

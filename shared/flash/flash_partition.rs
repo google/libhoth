@@ -15,11 +15,11 @@
 #![no_std]
 
 use core::num::NonZero;
-use mutask_flash::Flash;
-use mutask_flash::FlashStreamingRead;
-use mutask_subtle::PowerOf2Usize;
-use mutask_types::error::FLASH_GENERIC_ERASE_INVALID_ADDR;
-use mutask_types::error::FLASH_GENERIC_INVALID_SIZE;
+use openprot_flash::Flash;
+use openprot_flash::FlashStreamingRead;
+use openprot_subtle::PowerOf2Usize;
+use openprot_error::FLASH_GENERIC_ERASE_INVALID_ADDR;
+use openprot_error::FLASH_GENERIC_INVALID_SIZE;
 
 /// A partition of a flash device.
 ///
@@ -123,8 +123,8 @@ impl<'a, T: Flash + FlashStreamingRead> FlashStreamingRead for FlashPartition<'a
 mod test {
     extern crate alloc;
     use super::*;
-    use mutask_flash_fake::FlashFake;
-    use mutask_types::error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
+    use openprot_flash_fake::FlashFake;
+    use openprot_error::FLASH_GENERIC_ADDR_OUT_OF_BOUNDS;
 
     #[test]
     fn test_new_ok() {

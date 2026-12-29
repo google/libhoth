@@ -35,14 +35,14 @@ use crate::registers::OP_WRITE_DI;
 use crate::registers::OP_WRITE_EN;
 use crate::registers::OP_WRSPB;
 use crate::registers::SPB_LOCK_STATUS_UNLOCKED;
-use mutask_spi::SpiHost;
-use mutask_types::error::ErrorCode;
-use mutask_types::error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
-use mutask_types::error::FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER;
-use mutask_types::error::FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT;
-use mutask_types::error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
-use mutask_types::error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
-use mutask_types::error::FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED;
+use openprot_spi::SpiHost;
+use openprot_error::ErrorCode;
+use openprot_error::FLASH_GENERIC_SECURITY_AUTH_FAILED;
+use openprot_error::FLASH_GENERIC_SECURITY_INVALID_LOCK_REGISTER;
+use openprot_error::FLASH_GENERIC_SECURITY_MODE_LOCK_CONFLICT;
+use openprot_error::FLASH_GENERIC_SECURITY_NOT_ASP_MODE;
+use openprot_error::FLASH_GENERIC_SECURITY_OPERATION_FAILED;
+use openprot_error::FLASH_GENERIC_SECURITY_PASSWORD_NOT_LOCKED;
 use zeroize::Zeroizing;
 
 impl<E: From<ErrorCode>, S: SpiHost<Error = E>> SecureSpiFlash<'_, S> {

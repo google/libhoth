@@ -20,10 +20,10 @@ use std::ops::Deref;
 use std::ops::DerefMut;
 use std::rc::Rc;
 
-use mutask_flash::Flash;
-use mutask_subtle::PowerOf2Usize;
-use mutask_types::error;
-use mutask_types::error::ErrorCode;
+use openprot_flash::Flash;
+use openprot_subtle::PowerOf2Usize;
+use openprot_error as error;
+use openprot_error::ErrorCode;
 
 #[derive(Clone, Debug)]
 pub struct FlashFake {
