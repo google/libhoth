@@ -35,16 +35,12 @@ use anyhow::anyhow;
 use anyhow::ensure;
 use crypto_tlv::HybridP256MlDsa44PublicMaterial;
 use openprot_fingerprints::FingerprintableKey;
-use openprot_shake::Shake256;
 use openprot_tlv::TlvBuilder;
 use openprot_tlv::TlvData;
 use openprot_tlv::TlvHeader;
 use openprot_tlv::TlvItem;
 use openprot_tlv::TlvObject;
 use std::path::Path;
-
-/// Length of the FIPS 204 message representative `mu`.
-const MLDSA44_MU_LEN: usize = 64;
 
 /// The four offline artefacts that make up one hybrid P-256 + ML-DSA-44 signature.
 ///
@@ -89,30 +85,19 @@ fn verify_p256(
     s: &[u8; 32],
     message: &[u8],
 ) -> Result<()> {
-    use ecdsa::signature::hazmat::PrehashVerifier;
+    use p256::ecdsa::signature::hazmat::PrehashVerifier;
 
-    let point = p256::EncodedPoint::from_affine_coordinates(x.into(), y.into(), false);
-    let key = p256::ecdsa::VerifyingKey::from_encoded_point(&point)
+    let mut sec1 = [0u8; 65];
+    sec1[0] = 0x04;
+    sec1[1..33].copy_from_slice(x);
+    sec1[33..65].copy_from_slice(y);
+
+    let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(&sec1)
         .map_err(|_| anyhow!("public key is not a point on the P-256 curve"))?;
-    let signature = ecdsa::Signature::from_scalars(*r, *s)
+    let signature = p256::ecdsa::Signature::from_scalars(*r, *s)
         .map_err(|_| anyhow!("(r, s) are not valid P-256 scalars"))?;
     key.verify_prehash(&sha256(message), &signature)
         .map_err(|_| anyhow!("signature does not match the record digest"))
-}
-
-/// Computes the FIPS 204 message representative `mu` exactly as the firmware does.
-///
-/// `mu = SHAKE256(SHAKE256(pk, 64) || 0x00 || 0x00 || message, 64)`, where the
-/// two zero bytes are the pure-mode domain separator and an empty context.
-fn mldsa44_mu(public_key: &[u8; MLDSA44_PUBLIC_KEY_LEN], message: &[u8]) -> [u8; MLDSA44_MU_LEN] {
-    let mut mu = [0u8; MLDSA44_MU_LEN];
-    openprot_shake_sw::shake256(public_key, &mut mu);
-    let mut shake = openprot_shake_sw::SoftShake256::new();
-    shake.absorb(&mu);
-    shake.absorb(&[0, 0]);
-    shake.absorb(message);
-    shake.squeeze(&mut mu);
-    mu
 }
 
 /// Verifies an ML-DSA-44 signature over `message` in pure mode with an empty context.
@@ -121,22 +106,7 @@ fn verify_mldsa44(
     signature: &[u8; MLDSA44_SIGNATURE_LEN],
     message: &[u8],
 ) -> Result<()> {
-    unsafe extern "C" {
-        /// Returns 1 when `signature` is valid for `mu` under `public_key`, 0 otherwise.
-        fn mldsa44_tiny_verify_mu(
-            public_key: *const u8,
-            signature: *const u8,
-            mu: *const u8,
-        ) -> core::ffi::c_int;
-    }
-
-    let mu = mldsa44_mu(public_key, message);
-    // SAFETY: the three pointers address live buffers of exactly
-    // MLDSA44_PUBLIC_KEY_LEN, MLDSA44_SIGNATURE_LEN and MLDSA44_MU_LEN bytes,
-    // which is what `mldsa44_tiny_verify_mu` reads.
-    let valid = unsafe {
-        mldsa44_tiny_verify_mu(public_key.as_ptr(), signature.as_ptr(), mu.as_ptr()) == 1
-    };
+    let valid = openprot_mldsa_sw::mldsa44_verify(public_key, signature, message);
     ensure!(valid, "signature does not match the record");
     Ok(())
 }
@@ -446,10 +416,8 @@ mod tests {
 
     /// Mints a genuinely verifying hybrid signature over `message`.
     ///
-    /// The ML-DSA half is signed through embedpqc's one-shot pure API, while
-    /// [`verify_mldsa44`] checks it through the `mu` this crate derives itself.
-    /// Two independent derivations of `mu` therefore have to agree for any of
-    /// these tests to pass.
+    /// The ML-DSA half is signed in pure mode with an empty context via
+    /// `openprot_mldsa_sw`, matching [`verify_mldsa44`].
     fn sign(message: &[u8]) -> HybridMaterial<Vec<u8>> {
         let signed = tlvtool_test_signer::sign(&EC_PRIVATE_SCALAR, &MLDSA_SEED, message);
         HybridMaterial {
@@ -547,6 +515,32 @@ mod tests {
                 report
             );
         }
+    }
+
+    #[test]
+    fn test_verify_p256_edge_cases() {
+        let material = sign(b"edge-case message");
+        assert_eq!(material.ec_public_key.len(), 65);
+        assert_eq!(material.ec_public_key[0], 0x04);
+
+        let (x, y) = parse_p256_public_key(&material.ec_public_key).unwrap();
+        let (r, s) = parse_p256_signature(&material.ec_signature).unwrap();
+
+        let off_curve = verify_p256(&[0u8; 32], &[0u8; 32], &r, &s, b"edge-case message")
+            .expect_err("all-zero coordinates are not on P-256")
+            .to_string();
+        assert!(
+            off_curve.contains("not a point on the P-256 curve"),
+            "{off_curve}"
+        );
+
+        let zero_scalars = verify_p256(&x, &y, &[0u8; 32], &[0u8; 32], b"edge-case message")
+            .expect_err("all-zero (r, s) scalars are invalid")
+            .to_string();
+        assert!(
+            zero_scalars.contains("not valid P-256 scalars"),
+            "{zero_scalars}"
+        );
     }
 
     #[test]

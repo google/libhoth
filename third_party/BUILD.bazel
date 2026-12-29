@@ -105,11 +105,6 @@ alias(
 )
 
 alias(
-    name = "ecdsa",
-    actual = "@crates_libhoth//:ecdsa",
-)
-
-alias(
     name = "p256",
     actual = "@crates_libhoth//:p256",
 )

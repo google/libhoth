@@ -46,41 +46,19 @@ pub fn sign(ec_scalar: &[u8; 32], mldsa_seed: &[u8; 32], message: &[u8]) -> Hybr
 
     let signing_key =
         p256::ecdsa::SigningKey::from_slice(ec_scalar).expect("not a valid P-256 private scalar");
-    let (signature, _) = signing_key
+    let signature: p256::ecdsa::Signature = signing_key
         .sign_prehash(&openprot_sha256_sw::sha256(message))
         .expect("P-256 prehash signing failed");
 
-    unsafe extern "C" {
-        fn mldsa44_tiny_pub_from_seed(out_pk: *mut u8, seed: *const u8);
-        fn mldsa44_tiny_sign_deterministic(
-            out_sig: *mut u8,
-            seed: *const u8,
-            msg: *const u8,
-            msg_len: usize,
-        );
-    }
-    let mut mldsa_public_key = vec![0u8; 1312];
-    let mut mldsa_signature = vec![0u8; 2420];
-    // SAFETY: the output buffers are exactly the sizes embedpqc writes, and the
-    // seed and message pointers address live slices for the duration of the call.
-    unsafe {
-        mldsa44_tiny_pub_from_seed(mldsa_public_key.as_mut_ptr(), mldsa_seed.as_ptr());
-        mldsa44_tiny_sign_deterministic(
-            mldsa_signature.as_mut_ptr(),
-            mldsa_seed.as_ptr(),
-            message.as_ptr(),
-            message.len(),
-        );
-    }
+    let mut mldsa_public_key = [0u8; openprot_mldsa_sw::MLDSA44_PUBLIC_KEY_BYTES];
+    let mut mldsa_signature = [0u8; openprot_mldsa_sw::MLDSA44_SIGNATURE_BYTES];
+    openprot_mldsa_sw::mldsa44_pub_from_seed(mldsa_seed, &mut mldsa_public_key);
+    openprot_mldsa_sw::mldsa44_sign_deterministic(mldsa_seed, message, &mut mldsa_signature);
 
     HybridTestSignature {
-        ec_public_key: signing_key
-            .verifying_key()
-            .to_encoded_point(false)
-            .as_bytes()
-            .to_vec(),
-        mldsa_public_key,
+        ec_public_key: signing_key.verifying_key().to_sec1_bytes().into_vec(),
+        mldsa_public_key: mldsa_public_key.to_vec(),
         ec_signature: signature.to_bytes().to_vec(),
-        mldsa_signature,
+        mldsa_signature: mldsa_signature.to_vec(),
     }
 }

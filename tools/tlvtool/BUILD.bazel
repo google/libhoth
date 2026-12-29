@@ -30,9 +30,8 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        "//shared/crypto:mldsa_sw",
         "//shared/crypto:sha256_sw",
-        "//shared/crypto:shake",
-        "//shared/crypto:shake_sw",
         "//shared/fingerprints",
         "//shared/openprot/proto",
         "//shared/openprot/proto:crypto_rust_proto",
@@ -46,13 +45,11 @@ rust_library(
         "//third_party:anyhow",
         "//third_party:argh",
         "//third_party:base64",
-        "//third_party:ecdsa",
         "//third_party:hex",
         "//third_party:p256",
         "//third_party:serde",
         "//third_party:serde_json",
         "//third_party:zerocopy",
-        "//third_party/embedpqc",
         "@protobuf//rust:protobuf",
     ],
 )
@@ -84,9 +81,9 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        "//shared/crypto:mldsa_sw",
         "//shared/crypto:sha256_sw",
         "//third_party:p256",
-        "//third_party/embedpqc",
     ],
 )
 
