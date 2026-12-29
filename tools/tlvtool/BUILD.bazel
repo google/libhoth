@@ -30,6 +30,7 @@ rust_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
+        "//shared/crypto:mldsa_sw",
         "//shared/crypto:sha256_sw",
         "//shared/fingerprints",
         "//shared/openprot/proto",
@@ -45,6 +46,7 @@ rust_library(
         "//third_party:argh",
         "//third_party:base64",
         "//third_party:hex",
+        "//third_party:p256",
         "//third_party:serde",
         "//third_party:serde_json",
         "//third_party:zerocopy",
@@ -71,9 +73,24 @@ filegroup(
     srcs = glob(["testdata/keys/*.pem"]),
 )
 
+rust_library(
+    name = "test_signer",
+    testonly = True,
+    srcs = ["test_signer.rs"],
+    crate_name = "tlvtool_test_signer",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//shared/crypto:mldsa_sw",
+        "//shared/crypto:sha256_sw",
+        "//third_party:p256",
+    ],
+)
+
 rust_test(
     name = "tlvtool_test",
     crate = ":tlvtool_lib",
     compile_data = [":test_keys"],
     edition = "2024",
+    deps = [":test_signer"],
 )

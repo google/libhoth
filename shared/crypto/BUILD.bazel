@@ -36,3 +36,26 @@ rust_test(
         "debug-assertions",
     ],
 )
+
+rust_library(
+    name = "mldsa_sw",
+    srcs = [
+        "mldsa_sw.rs",
+    ],
+    crate_name = "openprot_mldsa_sw",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/embedpqc",
+    ],
+)
+
+rust_test(
+    name = "mldsa_sw_test",
+    crate = ":mldsa_sw",
+    edition = "2024",
+    rustc_flags = [
+        "-C",
+        "debug-assertions",
+    ],
+)

@@ -32,10 +32,9 @@ use tlvtool::RecordBuilder;
 use tlvtool::SignedRecordBuilder;
 use tlvtool::inspect_file;
 
-/// Filler P-256 public key: `x = [0x30..0x4f]`, `y = [0x50..0x6f]`.
-fn ec_public_key() -> Vec<u8> {
-    (0x30u8..0x70).collect()
-}
+/// Fixed secrets for the signed golden; any valid scalar and seed would do.
+const EC_PRIVATE_SCALAR: [u8; 32] = [0x2a; 32];
+const MLDSA_SEED: [u8; 32] = [0x5c; 32];
 
 /// An unsigned v1 record with both a P-256 and an ML-DSA-44 fingerprint.
 fn v1_unsigned() -> Vec<u8> {
@@ -97,18 +96,22 @@ fn test_inspect_krr_v2_unsigned() {
 
 #[test]
 fn test_inspect_krr_v2_signed_hybrid() {
-    let ec = ec_public_key();
-    let signed = SignedRecordBuilder::new(v2_unsigned())
+    let unsigned = v2_unsigned();
+    let material = tlvtool_test_signer::sign(&EC_PRIVATE_SCALAR, &MLDSA_SEED, unsigned.as_bytes());
+
+    let signed = SignedRecordBuilder::new(unsigned)
         .add_hybrid_signature(
             crypto_rust_proto::KeyDomain::Rotr,
             &HybridMaterial {
-                ec_public_key: ec.as_slice(),
-                mldsa_public_key: &[0xbb; 1312],
-                ec_signature: &[0x88; 64],
-                mldsa_signature: &[0xaa; 2420],
+                ec_public_key: material.ec_public_key.as_slice(),
+                mldsa_public_key: material.mldsa_public_key.as_slice(),
+                ec_signature: material.ec_signature.as_slice(),
+                mldsa_signature: material.mldsa_signature.as_slice(),
             },
         )
         .expect("failed to attach the hybrid signature")
+        .verify()
+        .expect("the golden record's signatures must verify")
         .build()
         .expect("failed to build the signed record");
 

@@ -138,7 +138,7 @@ pub fn handle_sign(args: SignArgs) -> Result<String> {
         builder = builder.expect_otp_fingerprint(parse_digest32("Expected OTP fingerprint", hex)?);
     }
 
-    let signed = builder
+    let verified = builder
         // Key rotation records are only ever countersigned by the RoT rotation
         // authority, so the signing key domain is fixed rather than selectable.
         .add_hybrid_signature_files(
@@ -151,8 +151,12 @@ pub fn handle_sign(args: SignArgs) -> Result<String> {
             },
         )
         .context("Failed to attach hybrid signature")?
-        .build()
-        .context("Failed to sign record")?;
+        .verify()
+        .context("Refusing to emit an unverifiable record")?;
+
+    // Reported so the operator knows which value to provision into OTP.
+    let otp_fingerprint = verified.otp_fingerprint();
+    let signed = verified.build().context("Failed to sign record")?;
 
     let report = match args.out.as_deref() {
         Some(path) => {
@@ -162,17 +166,13 @@ pub fn handle_sign(args: SignArgs) -> Result<String> {
         }
         None => inspect_file(signed.as_bytes()).context("Failed to inspect built record")?,
     };
-    let fingerprint = signed
-        .otp_fingerprint()
-        .map(|fp| format!("\n  Target RoT OTP FP  : {}", fp))
-        .unwrap_or_default();
 
     Ok(format!(
-        "{}\n  Unsigned Body Size : {} bytes\n  Total Signed Size  : {} bytes{}",
+        "{}\n  Unsigned Body Size : {} bytes\n  Total Signed Size  : {} bytes\n  Target RoT OTP FP  : {}",
         report,
         signed.unsigned_size(),
         signed.signed_size(),
-        fingerprint,
+        otp_fingerprint,
     ))
 }
 
