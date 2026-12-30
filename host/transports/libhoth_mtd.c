@@ -149,8 +149,8 @@ static int mtd_open(const char* path, const char* name) {
   char mtd_name[20] = "";
   char resolved_path[20] = "";
   while ((read = getline(&line, &len, fp)) != -1) {
-    status = sscanf(line, "mtd%d: %s %s %s", &mtd_id, mtd_size, mtd_erasesize,
-                    mtd_name);
+    status = sscanf(line, "mtd%d: %19s %19s %19s", &mtd_id, mtd_size,
+                    mtd_erasesize, mtd_name);
     if (status != 4 || mtd_id < 0) {
       continue;
     }
